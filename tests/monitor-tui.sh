@@ -6,6 +6,7 @@
 #   U*  the summary's `unassigned` count, shared by the classic monitor and the TUI
 #   P*  monitor_tui.py: its stdlib layer (--selftest), and a Textual render + key/screen walk when Textual is installed
 #   X*  all teammates finished: the TUI's exit 4 closes the pane (stub TUI, real pty)
+#   T*  the Textual chain in _st_tui_pick: python3, uv (pip-index bridge), classic with a one-line reason
 #   W*  status --watch picks the classic monitor when TEAM_MONITOR_UI=classic
 # USAGE:  bash tests/monitor-tui.sh
 set -uo pipefail
@@ -193,10 +194,10 @@ fi
 # logging close-surface. An exit of 0 or 5 must close nothing.
 SK="$W/skill"; cp -R "$(dirname "$TEAM_SH")/.." "$SK" 2>/dev/null
 mkdir -p "$W/xbin"
-printf '#!/usr/bin/env bash\nshift; shift; shift; exec python3 "$@"\n' > "$W/xbin/uv"; chmod +x "$W/xbin/uv"
+printf '#!/usr/bin/env bash\nwhile [ "$1" != --script ]; do shift; done; shift; exec python3 "$@"\n' > "$W/xbin/uv"; chmod +x "$W/xbin/uv"
 sed 's|^  \*) true ;;|  close-surface) echo "$*" >> "$CMUX_LOG" ;;\n  *) true ;;|' "$W/bin/cmux" > "$W/xbin/cmux"; chmod +x "$W/xbin/cmux"
 x1() {   # x1 <exit code of the stub TUI> -> prints what cmux saw
-  printf 'import sys\nsys.exit(%s)\n' "$1" > "$SK/scripts/monitor_tui.py"; : > "$W/cmux.log"
+  printf 'import sys\nsys.exit(0 if "--help" in sys.argv else %s)\n' "$1" > "$SK/scripts/monitor_tui.py"; : > "$W/cmux.log"
   (cd "$G" && CMUX_LOG="$W/cmux.log" PATH="$W/xbin:$PATH" TEAM_MONITOR_UI=auto tmo 30 python3 -c '
 import pty, sys
 sys.exit(pty.spawn(["bash", sys.argv[1], "status", "--watch", "j1"]) >> 8)' "$SK/scripts/team.sh" >/dev/null 2>&1)
@@ -207,6 +208,123 @@ if [ -d "$SK/scripts" ]; then
   [ "$out4" = "close-surface --force --surface surface:lead" ] && [ -z "$out0" ] \
     && pass "X1: exit 4 (all finished) closes the monitor's own surface; exit 0 closes nothing" \
     || fail "X1: exit-4 auto-close" "exit4=[$out4] exit0=[$out0]"
+fi
+
+# ═══ T* — the Textual chain: python3 -> uv (pip-index bridge) -> classic, with a one-line reason ═══
+mkdir -p "$W/stub"
+cat > "$W/stub/python3" <<'SH'
+#!/usr/bin/env bash
+case "$*" in
+  *"import textual"*) [ -n "${STUB_TEXTUAL:-}" ] || exit 1; echo "$STUB_TEXTUAL" ;;
+  "-m pip --version") exit "${STUB_PIP_RC:-0}" ;;
+  "-m pip config get global.index-url") echo "${STUB_PIP_URL:-}" ;;
+  *) exec /usr/bin/env python3 "$@" ;;
+esac
+SH
+cat > "$W/stub/uv" <<'SH'
+#!/usr/bin/env bash
+echo "uv $*|UV_DEFAULT_INDEX=${UV_DEFAULT_INDEX-unset}" >> "$UVLOG"
+echo "Failed to fetch: https://user:SECRET@idx.example/simple/textual/ Connection refused" >&2
+case "$*" in *--offline*) exit "${STUB_UV_OFFLINE_RC:-1}" ;; esac
+exit "${STUB_UV_RC:-0}"
+SH
+chmod +x "$W/stub/python3" "$W/stub/uv"
+# pick <env assignments...> -> "rc|first word of _ST_TUI|why|fix", plus the stdout+stderr in $W/pick.out
+pick_run() {
+  (cd "${PICK_CWD:-$W/cwd}" && env -i HOME="$W/home" PATH="$W/stub:/usr/bin:/bin" UVLOG="$W/uv.log" "$@" bash -c '
+    here=${PICK_HERE:-$(dirname "$1")}; . "$2"; _st_tui_pick; rc=$?
+    echo "rc=$rc tui=${_ST_TUI[0]:-} why=$_ST_WHY fix=$_ST_FIX"' _ "$TEAM_SH" "$LIB") > "$W/pick.out" 2>&1
+  cat "$W/pick.out"
+}
+mkdir -p "$W/cwd/sub"; : > "$W/uv.log"
+o=$(pick_run STUB_TEXTUAL=8.2.8)
+case $o in *"rc=0 tui=python3"*) pass "T1: Textual importable -> python3 runs the TUI, uv never called" ;; *) fail "T1" "$o" ;; esac
+[ ! -s "$W/uv.log" ] || fail "T1b: uv ran although Textual was importable" "$(cat "$W/uv.log")"
+rm -f "$W/stub/uv.off"; mv "$W/stub/uv" "$W/uv.hide"
+o=$(pick_run)
+case $o in *"rc=1"*"Textual is not installed and uv was not found"*"install uv"*) pass "T2: no Textual and no uv -> classic, reason and fix named" ;; *) fail "T2" "$o" ;; esac
+o=$(pick_run STUB_TEXTUAL=9.0.0)
+case $o in *"rc=1"*"Textual 9.0.0 is installed but the TUI needs Textual 1-8, and uv was not found"*'textual>=1,<9'*) pass "T2b: Textual outside 1-8 and no uv -> classic, the version named" ;; *) fail "T2b" "$o" ;; esac
+mv "$W/uv.hide" "$W/stub/uv"
+: > "$W/uv.log"; o=$(pick_run STUB_UV_OFFLINE_RC=0)
+case $o in *"rc=0 tui=uv"*) pass "T3: uv with a warm cache runs the TUI" ;; *) fail "T3" "$o" ;; esac
+case $o in *installing*) fail "T3b: a cached run must not print the install line" "$o" ;; *) pass "T3b: a cached run prints nothing" ;; esac
+: > "$W/uv.log"; o=$(pick_run STUB_UV_RC=2)
+case $o in *"installing textual"*"rc=1"*"could not install textual: network/index error"*"UV_DEFAULT_INDEX"*) pass "T4: uv cannot fetch -> one install line, then classic with reason and hint" ;; *) fail "T4" "$o" ;; esac
+case $o in *Failed*|*Connection*|*SECRET*) fail "T4b: uv's stderr leaked into the pane" "$o" ;; *) pass "T4b: uv's stderr stays out of the pane" ;; esac
+: > "$W/uv.log"; o=$(pick_run STUB_UV_OFFLINE_RC=0 PIP_INDEX_URL=https://user:SECRET@idx.example/simple)
+grep -q 'UV_DEFAULT_INDEX=https://user:SECRET@idx.example/simple' "$W/uv.log" \
+  && pass "T5: no uv index config -> PIP_INDEX_URL is passed to uv as UV_DEFAULT_INDEX" || fail "T5" "$(cat "$W/uv.log")"
+case $o in *SECRET*|*idx.example*) fail "T5b: the index URL was printed" "$o" ;; *) pass "T5b: the index URL never appears in output" ;; esac
+: > "$W/uv.log"; pick_run STUB_UV_OFFLINE_RC=0 STUB_PIP_URL=https://pipcfg.example/simple >/dev/null
+grep -q 'UV_DEFAULT_INDEX=https://pipcfg.example/simple' "$W/uv.log" \
+  && pass "T6: else pip's configured index is bridged" || fail "T6" "$(cat "$W/uv.log")"
+: > "$W/uv.log"; pick_run STUB_UV_OFFLINE_RC=0 STUB_PIP_RC=1 STUB_PIP_URL=https://pipcfg.example/simple >/dev/null
+grep -q 'UV_DEFAULT_INDEX=unset' "$W/uv.log" && pass "T7: pip absent -> nothing bridged, no error" || fail "T7" "$(cat "$W/uv.log")"
+: > "$W/uv.log"; pick_run STUB_UV_OFFLINE_RC=0 UV_INDEX_URL=https://mine.example/simple PIP_INDEX_URL=https://pip.example/simple >/dev/null
+grep -q 'UV_DEFAULT_INDEX=unset' "$W/uv.log" && pass "T8: uv's own UV_INDEX_URL wins over pip's index" || fail "T8" "$(cat "$W/uv.log")"
+mkdir -p "$W/home/.config/uv"; : > "$W/home/.config/uv/uv.toml"
+: > "$W/uv.log"; pick_run STUB_UV_OFFLINE_RC=0 PIP_INDEX_URL=https://pip.example/simple >/dev/null
+grep -q 'UV_DEFAULT_INDEX=unset' "$W/uv.log" && pass "T9: a uv.toml wins over pip's index" || fail "T9" "$(cat "$W/uv.log")"
+rm -rf "$W/home/.config"
+: > "$W/uv.log"; pick_run STUB_UV_OFFLINE_RC=0 UV_CONFIG_FILE="$W/corp.toml" PIP_INDEX_URL=https://pip.example/simple >/dev/null
+grep -q 'UV_DEFAULT_INDEX=unset' "$W/uv.log" && pass "T9b: UV_CONFIG_FILE wins over pip's index" || fail "T9b" "$(cat "$W/uv.log")"
+# uv finds project config from the SCRIPT's directory upward, not the cwd (live check, uv 0.12.10:
+# with the script under a dir holding uv.toml the dead index 127.0.0.1:9 was contacted; with only the cwd holding it, never).
+mkdir -p "$W/proj/scripts"; : > "$W/proj/scripts/monitor_tui.py"
+printf '[[index]]\nurl = "http://127.0.0.1:9/simple"\ndefault = true\n' > "$W/proj/uv.toml"
+: > "$W/uv.log"; pick_run PICK_HERE="$W/proj/scripts" STUB_UV_OFFLINE_RC=0 PIP_INDEX_URL=https://pip.example/simple >/dev/null
+grep -q 'UV_DEFAULT_INDEX=unset' "$W/uv.log" && pass "T9c: a uv.toml above the script wins over pip's index" || fail "T9c" "$(cat "$W/uv.log")"
+rm -f "$W/proj/uv.toml"
+printf '[[tool.uv.index]]\nurl = "https://proj.example/simple"\ndefault = true\n' > "$W/proj/pyproject.toml"
+: > "$W/uv.log"; pick_run PICK_HERE="$W/proj/scripts" STUB_UV_OFFLINE_RC=0 PIP_INDEX_URL=https://pip.example/simple >/dev/null
+grep -q 'UV_DEFAULT_INDEX=unset' "$W/uv.log" && pass "T9d: a pyproject [[tool.uv.index]] above the script wins over pip's index" || fail "T9d" "$(cat "$W/uv.log")"
+printf '[tool.uvicorn]\nx = 1\n' > "$W/proj/pyproject.toml"
+: > "$W/uv.log"; pick_run PICK_HERE="$W/proj/scripts" STUB_UV_OFFLINE_RC=0 PIP_INDEX_URL=https://pip.example/simple >/dev/null
+grep -q 'UV_DEFAULT_INDEX=https://pip.example/simple' "$W/uv.log" && pass "T9e: [tool.uvicorn] is not uv config; the bridge still runs" || fail "T9e" "$(cat "$W/uv.log")"
+rm -f "$W/proj/pyproject.toml"
+printf '[[index]]\nurl = "http://127.0.0.1:9/simple"\ndefault = true\n' > "$W/cwd/uv.toml"
+: > "$W/uv.log"; pick_run STUB_UV_OFFLINE_RC=0 PIP_INDEX_URL=https://pip.example/simple >/dev/null
+grep -q 'UV_DEFAULT_INDEX=https://pip.example/simple' "$W/uv.log" && pass "T9f: a uv.toml only in the cwd is not read by uv for --script; the bridge runs" || fail "T9f" "$(cat "$W/uv.log")"
+rm -f "$W/cwd/uv.toml"
+# T10: parse the PEP 723 block (the spec's reference regex) as TOML; textual must carry one == / === specifier.
+t10=$(python3 -I - "$TUI" <<'PY' 2>&1
+import re, sys
+try:
+    import tomllib
+    try:
+        from packaging.requirements import Requirement
+    except ImportError:
+        from pip._vendor.packaging.requirements import Requirement
+except ImportError as e:
+    print(f"SKIP {e}"); sys.exit(0)
+RX = r"(?m)^# /// (?P<type>[a-zA-Z0-9-]+)$\s(?P<content>(^#(| .*)$\s)+)^# ///$"
+def pinned(src):
+    m = [m for m in re.finditer(RX, src) if m.group("type") == "script"]
+    if len(m) != 1:
+        return False
+    toml = "".join(l[2:] if l.startswith("# ") else l[1:] for l in m[0].group("content").splitlines(keepends=True))
+    reqs = [Requirement(d) for d in tomllib.loads(toml).get("dependencies", [])]
+    tx = [r for r in reqs if r.name.lower() == "textual"]
+    return len(tx) == 1 and len(tx[0].specifier) == 1 and next(iter(tx[0].specifier)).operator in ("==", "===") \
+        and "*" not in str(tx[0].specifier)
+fake = lambda dep: f'# /// script\n# dependencies = ["{dep}"]\n# ///\n'
+assert not pinned(fake("textual>=1,<9")) and not pinned(fake("textual==8.*")) and pinned(fake("textual === 8.2.8"))
+print("OK" if pinned(open(sys.argv[1]).read()) else "NOT PINNED")
+PY
+)
+case $t10 in OK) pass "T10: the PEP 723 header pins textual to one exact version" ;; SKIP*) pass "T10: skipped ($t10)" ;; *) fail "T10: header pin" "$t10" ;; esac
+# A TUI that exits with an unexpected code: the pane says why (pty, so stdout is a terminal).
+if [ -d "$SK/scripts" ]; then
+  printf 'import sys\nsys.exit(0 if "--help" in sys.argv else 3)\n' > "$SK/scripts/monitor_tui.py"
+  o=$(cd "$G" && PATH="$W/xbin:$PATH" TEAM_MONITOR_UI=auto tmo 8 python3 -c '
+import pty, sys
+pty.spawn(["bash", sys.argv[1], "status", "--watch", "j1"])' "$SK/scripts/team.sh" 2>&1 | tr -d '\r')
+  case $o in *"monitor: TUI unavailable (the TUI stopped with exit code 3); using text monitor. Fix: run it by hand to see the error: "*"monitor_tui.py --team j1. See"*) pass "T11: a crashing TUI -> one line naming the exit code" ;; *) fail "T11" "$(printf '%s' "$o" | head -c 300)" ;; esac
+  o=$(cd "$G" && PATH="$W/xbin:$PATH" TEAM_MONITOR_UI=classic tmo 6 python3 -c '
+import pty, sys
+pty.spawn(["bash", sys.argv[1], "status", "--watch", "j1"])' "$SK/scripts/team.sh" 2>&1 | tr -d '\r')
+  case $o in *"TUI unavailable"*) fail "T12: TEAM_MONITOR_UI=classic must stay silent" ;; *) pass "T12: TEAM_MONITOR_UI=classic stays silent" ;; esac
 fi
 
 # ═══ W1 — TEAM_MONITOR_UI=classic keeps the classic monitor ═══

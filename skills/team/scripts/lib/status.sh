@@ -1132,22 +1132,68 @@ _st_collect() {
 }
 
 # _st_tui_pick: sets _ST_TUI to the command that runs the full-screen TUI monitor
-# (scripts/monitor_tui.py, Textual) and returns 0; returns 1 for the classic monitor.
-# TEAM_MONITOR_UI=classic forces the classic one. Textual already importable by python3
-# wins; else `uv run --script` resolves the script's inline dependency on first use.
+# (scripts/monitor_tui.py, Textual) and returns 0; returns 1 for the classic monitor,
+# with _ST_WHY / _ST_FIX holding the one-line reason and hint (empty when the user chose classic).
+# TEAM_MONITOR_UI=classic forces the classic one. Order: Textual importable by python3
+# (major 1-8), else `uv run --script` with textual pinned exactly in the script header
+# (a lockfile bakes in one index and breaks behind a proxy), else classic.
 _ST_TUI=()
+_ST_WHY=
+_ST_FIX=
 _st_tui_pick() {
-  _ST_TUI=()
+  _ST_TUI=() _ST_WHY='' _ST_FIX=''
   # shellcheck disable=SC2154 # $here is set by team.sh before it sources this lib
   local py="$here/monitor_tui.py"
   [ "${TEAM_MONITOR_UI:-auto}" != classic ] && [ -f "$py" ] || return 1
-  if python3 -c 'import sys, textual; sys.exit(not 1 <= int(textual.__version__.split(".")[0]) <= 8)' 2>/dev/null; then
-    _ST_TUI=(python3 "$py")
-  elif command -v uv >/dev/null 2>&1; then
-    _ST_TUI=(uv run --quiet --script "$py")
-  else
+  local ver; ver=$(python3 -c 'import textual; print(textual.__version__)' 2>/dev/null) || ver=''
+  case ${ver%%.*} in [1-8]) _ST_TUI=(python3 "$py"); return 0 ;; esac
+  if ! command -v uv >/dev/null 2>&1; then
+    if [ -n "$ver" ]; then
+      _ST_WHY="Textual $ver is installed but the TUI needs Textual 1-8, and uv was not found"
+      _ST_FIX='pip install "textual>=1,<9", or install uv'
+    else
+      _ST_WHY='Textual is not installed and uv was not found'
+      _ST_FIX='pip install textual, or install uv'
+    fi
     return 1
   fi
+  _st_uv_index
+  # Probe with --help: it makes uv build the environment (the download) without running the
+  # monitor, and keeps uv's stderr out of the pane. Offline first, so a cached run prints nothing.
+  if ! uv run --quiet --offline --script "$py" --help >/dev/null 2>&1; then
+    printf 'monitor: installing textual with uv (first run only)...\n' >&2
+    if ! uv run --quiet --script "$py" --help >/dev/null 2>&1; then
+      _ST_WHY='could not install textual: network/index error'
+      _ST_FIX='pip install textual, or point uv at your index (UV_DEFAULT_INDEX / uv.toml)'
+      return 1
+    fi
+  fi
+  _ST_TUI=(uv run --quiet --script "$py")
+}
+
+# _st_uv_index: uv's own config wins: its index env vars, UV_CONFIG_FILE / UV_NO_CONFIG, or the
+# user or system uv.toml. `uv run --script` ignores uv.toml / pyproject in $PWD and its parents,
+# so those do not count. With none, bridge pip's index into UV_DEFAULT_INDEX (this process only).
+# The URL may hold credentials: never print it.
+_st_uv_index() {
+  [ -z "${UV_DEFAULT_INDEX:-}${UV_INDEX_URL:-}${UV_INDEX:-}${UV_CONFIG_FILE:-}${UV_NO_CONFIG:-}" ] || return 0
+  local f IFS=:
+  for f in "${XDG_CONFIG_HOME:-$HOME/.config}" ${XDG_CONFIG_DIRS:-/etc/xdg} /etc; do
+    [ -f "$f/uv/uv.toml" ] && return 0
+  done
+  unset IFS
+  # uv finds project config from the SCRIPT's directory upward (not the cwd): checked live, uv 0.12.10.
+  local d=$here
+  while [ -n "$d" ] && [ "$d" != / ]; do
+    [ -f "$d/uv.toml" ] && return 0
+    [ -f "$d/pyproject.toml" ] && grep -Eq '^[[:space:]]*\[\[?tool\.uv[].]' "$d/pyproject.toml" 2>/dev/null && return 0
+    d=${d%/*}
+  done
+  local url=${PIP_INDEX_URL:-}
+  if [ -z "$url" ] && python3 -m pip --version >/dev/null 2>&1; then
+    url=$(python3 -m pip config get global.index-url 2>/dev/null || true)
+  fi
+  [ -z "$url" ] || export UV_DEFAULT_INDEX="$url"
 }
 
 # _st_close_self: close the pane this monitor runs in (tmux pane or cmux surface).
@@ -1217,14 +1263,20 @@ sub_status() {
   # code says why it stopped: 0 the user quit, 4 every teammate finished (close this pane,
   # as the classic loop does), 5 the team was closed. Anything else (no network for uv's
   # first install, a crash) falls through to the classic loop below.
+  _ST_WHY=
   if [ "$keys" = 1 ] && [ -t 1 ] && _st_tui_pick; then
     local trc=0
     TEAM_SCRIPT="$here/team.sh" "${_ST_TUI[@]}" --team "$team" --team-sh "$here/team.sh" || trc=$?
     case $trc in
       0|5) return 0 ;;
       4) _st_close_self; return 0 ;;
-      *) printf 'monitor: the TUI stopped (exit %s); using the classic monitor\n' "$trc" >&2; sleep 2 ;;
+      *) _ST_WHY="the TUI stopped with exit code $trc"; _ST_FIX="run it by hand to see the error: ${_ST_TUI[*]} --team $team" ;;
     esac
+  fi
+  # The user did not choose classic: say why this is the text monitor, and how to fix it.
+  if [ -n "${_ST_WHY:-}" ]; then
+    printf 'monitor: TUI unavailable (%s); using text monitor. Fix: %s. See /team --help.\n' "$_ST_WHY" "$_ST_FIX" >&2
+    sleep 3
   fi
   local km='' mouse=0
   if [ "$keys" = 1 ]; then
