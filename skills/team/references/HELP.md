@@ -318,12 +318,14 @@ A bad dir (not a real directory you own with mode 700, or a symlink) exits 3 wit
 
   **Behind a private package index or proxy**, uv cannot reach pypi.org. Point uv at your
   index with its own settings, which always win: `UV_DEFAULT_INDEX` (or `UV_INDEX_URL` /
-  `UV_INDEX`) in the environment, or a `[[index]]` entry with `default = true` in a user or
-  system `uv.toml` (`$XDG_CONFIG_HOME/uv/uv.toml`, default `~/.config/uv/uv.toml`; any
-  `$XDG_CONFIG_DIRS` entry, default `/etc/xdg/uv/uv.toml`; or `/etc/uv/uv.toml`). A
-  `uv.toml` or `pyproject.toml` in the current directory is ignored, because
-  `uv run --script` ignores them. If none of those variables (including `UV_CONFIG_FILE` and
-  `UV_NO_CONFIG`) is set and none of those files exists (whatever it holds), the monitor
+  `UV_INDEX`) in the environment, or a `[[index]]` entry with `default = true` in a
+  `uv.toml`: your user or system one (`$XDG_CONFIG_HOME/uv/uv.toml`, default
+  `~/.config/uv/uv.toml`; any `$XDG_CONFIG_DIRS` entry, default `/etc/xdg/uv/uv.toml`; or
+  `/etc/uv/uv.toml`), or one in the skill's `scripts/` folder or any folder above it (a
+  `pyproject.toml` with a `[tool.uv]` table there counts too). The current directory is
+  ignored, because `uv run --script` ignores it. If none of those variables (including
+  `UV_CONFIG_FILE` and `UV_NO_CONFIG`) is set and none of those files exists (whatever it
+  holds), the monitor
   reuses your pip index (`PIP_INDEX_URL`, else `pip config get global.index-url`) for that
   one monitor process and never prints the URL. Or skip uv with `pip install textual`.
   Textual's own dependencies resolve from the index and are not hash-pinned.
