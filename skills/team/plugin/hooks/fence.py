@@ -184,7 +184,7 @@ if not spec:
     sys.exit(0)
 roots, files, excluded = [], [], []
 for e in spec.split(":"):
-    kind, p = (e[0], e[1:]) if e[:1] in "=-" else ("", e)
+    kind, p = (e[0], e[1:]) if e[:1] in ("=", "-") else ("", e)
     if not os.path.isabs(p):
         continue
     if kind == "=":  # resolve the parent only: a symlinked file must not grant its target
