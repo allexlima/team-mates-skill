@@ -95,6 +95,22 @@ check "fence: sibling prefix denied" 'mkdir -p "$W/wt2"; [ "$(fence "$R2" "{\"fi
 check "fence: notebook_path checked" '[ "$(fence "$R2" "{\"notebook_path\":\"$W/out/n.ipynb\"}")" = deny ]'
 check "fence: unset roots = no fence" '[ "$(fence "" "{\"file_path\":\"$W/out/b.txt\"}")" = allow ]'
 check "fence: no path = allow" '[ "$(fence "$R2" "{}")" = allow ]'
+# Exact-file roots (=path) and excluded subtrees (-path): a teammate keeps its worktree but in the
+# run dir only its own files. Fail closed: an exact root that is a dir, or resolves elsewhere through
+# a symlink, grants nothing; a set value with no usable root denies every edit.
+mkdir -p "$W/wt/run"; ln -s "$W/out/b.txt" "$W/run/link.md"
+R3="$W/wt:-$W/wt/run:=$W/wt/run/mine.md:=$W/run/r.md"
+check "fence: exact file root allowed" '[ "$(fence "$R3" "{\"file_path\":\"$W/run/r.md\"}")" = allow ]'
+check "fence: sibling of exact file denied" '[ "$(fence "$R3" "{\"file_path\":\"$W/run/other.md\"}")" = deny ]'
+check "fence: own file under excluded dir allowed" '[ "$(fence "$R3" "{\"file_path\":\"$W/wt/run/mine.md\"}")" = allow ]'
+check "fence: other file under excluded dir denied" '[ "$(fence "$R3" "{\"file_path\":\"$W/wt/run/theirs.md\"}")" = deny ]'
+if [ -d "$W/WT/RUN" ]; then # case-insensitive FS: a case-varied path must not skip the exclusion
+  check "fence: case-varied path under excluded dir denied" '[ "$(fence "$R3" "{\"file_path\":\"$W/wt/RUN/theirs.md\"}")" = deny ]'
+fi
+check "fence: dir root outside exclusion still allowed" '[ "$(fence "$R3" "{\"file_path\":\"$W/wt/sub/a.txt\"}")" = allow ]'
+check "fence: exact root that is a dir grants nothing" '[ "$(fence "=$W/run" "{\"file_path\":\"$W/run/x.md\"}")" = deny ]'
+check "fence: exact root symlinked elsewhere denied" '[ "$(fence "=$W/run/link.md" "{\"file_path\":\"$W/run/link.md\"}")" = deny ]'
+check "fence: set but no usable root denies" '[ "$(fence "rel/x:=rel/y" "{\"file_path\":\"$W/wt/sub/a.txt\"}")" = deny ]'
 check "fence: non-object payload = allow" '[ "$(printf "[]" | TEAM_FENCE_ROOTS="$R2" python3 -I "$F"; echo "rc=$?")" = "rc=0" ]'
 
 # Bash: git forms that skip hooks. Cases are data lines "want<TAB>command";
