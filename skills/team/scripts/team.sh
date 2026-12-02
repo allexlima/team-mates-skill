@@ -352,7 +352,7 @@ sys.exit(1 if isinstance(c, dict) and not c.get("pane_ref") else 0)' ;;
       command -v tmux >/dev/null 2>&1 || return 0
       # tmux 3.7 answers a missing pane with an empty line and exit 0, so only an answer
       # naming this very pane means alive; empty output or "no server" means gone.
-      if out=$(_tmux display -p -t "$2" '#{pane_id}' 2>&1); then [ "$out" = "$2" ]; return; fi
+      if out=$(_tmux display -p -t "$2" '#{pane_id}' 2>&1); then [ "$out" = "${2%%@*}" ]; return; fi
       # "error connecting": the server's socket is gone, so are its panes.
       case $out in *"can't find"*|*"no server"*|*"error connecting"*) return 1 ;; esac; return 0 ;;
     *) return 0 ;;   # unknown backend: never prune blind

@@ -6,6 +6,12 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A lead whose `$TMUX` is unset no longer loses teammates opened on a
+  non-default tmux server (`-L`/`-S`): their registry ref records the socket
+  as `%N@<socket path>`.
+
 ## [0.2.1] - 2026-11-24
 
 ### Added
