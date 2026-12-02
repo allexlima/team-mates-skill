@@ -14,7 +14,16 @@
 #   _mux_focus <backend> <ref> -> brings a tmux pane forward (cmux focus stays in team.sh show)
 # Requires team.sh: _require_cmux, _surface_titles, _reg_dir, $sub (for messages).
 
-_tmux() { tmux ${TEAM_TMUX_SOCKET:+-L "$TEAM_TMUX_SOCKET"} "$@"; }
+# A pane on a non-default server is recorded as "%N@<socket path>" (see _mux_open), so a lead
+# whose $TMUX is unset can still reach it: _tmux splits that ref back into -S and the pane id.
+_tmux() {
+  local a=("$@") i sock=''
+  for i in "${!a[@]}"; do
+    case ${a[i]} in %*@/*) sock=${a[i]#*@}; a[i]=${a[i]%%@*} ;; esac
+  done
+  if [ -n "$sock" ]; then tmux -S "$sock" "${a[@]}"
+  else tmux ${TEAM_TMUX_SOCKET:+-L "$TEAM_TMUX_SOCKET"} "${a[@]}"; fi
+}
 
 _mux() {
   case ${TEAM_MUX:-} in cmux|tmux) echo "$TEAM_MUX"; return 0 ;; esac
@@ -64,6 +73,12 @@ _mux_open() {
       # Titles stick only while the program inside does not retitle the pane;
       # spawn disables Claude's own terminal titles for exactly this reason.
       _tmux select-pane -t "$out" -T "$title" >/dev/null 2>&1 || true
+      # Name the server when it is not the default one (and not the tests' private -L socket).
+      # A path with whitespace would break the registry's columns, so it is left off.
+      if [ -z "${TEAM_TMUX_SOCKET:-}" ] && [ -n "${TMUX:-}" ]; then
+        local sock=${TMUX%%,*}
+        case $sock in /*[[:space:]]*|"${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/default") ;; /*) out=$out@$sock ;; esac
+      fi
       echo "$out" ;;
     *)
       [ "$anchor" != - ] || anchor=$CMUX_SURFACE_ID
@@ -109,6 +124,12 @@ _mux_titles() {
   fi
   if command -v tmux >/dev/null 2>&1; then
     _tmux list-panes -a -F '#{pane_id}	#{pane_title}	terminal' 2>/dev/null || true
+    # Every other server a registry row names: its panes are listed as "%N@<socket>", like the rows.
+    local sock
+    # shellcheck disable=SC2046 # the registry glob may match nothing; awk then reads no files
+    for sock in $(awk '$1=="tmux" && $2 ~ /^%[0-9]+@\// {sub(/^[^@]*@/, "", $2); print $2}' "$(_reg_dir)"/team-*.tabs 2>/dev/null | sort -u); do
+      tmux -S "$sock" list-panes -a -F "#{pane_id}@$sock	#{pane_title}	terminal" 2>/dev/null || true
+    done
   fi
 }
 
