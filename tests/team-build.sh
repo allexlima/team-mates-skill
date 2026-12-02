@@ -1386,6 +1386,25 @@ _disallow_of() {
   rm -rf "$D/team-$T"*
 }
 
+# own-1: worktree ownership survives `close`. Both teams spawned their worktrees, then both were
+# closed (registries gone): `clean foo` removes foo's committed worktree, never foo-bar's.
+{
+  R="$W/own"; _mkgit "$R"; pf="$R/p.md"; printf 'prompt\n' > "$pf"; T="own$$"
+  _reset_logs
+  (cd "$R" && bash "$TEAM_SH" spawn --worktree "$T" a "$pf" sonnet) >/dev/null 2>&1 || true
+  e2=$(cd "$R" && bash "$TEAM_SH" spawn --worktree "$T-bar" x "$pf" sonnet 2>&1) || true
+  rm -f "$TEAM_REG_DIR/team-$T.tabs" "$TEAM_REG_DIR/team-$T-bar.tabs"
+  [ -d "$R/.team/worktrees/$T-bar-x" ] || fail "own-0: second team's worktree spawned" "$e2"
+  out=$(cd "$R" && bash "$TEAM_SH" clean "$T" 2>&1) || true
+  [ ! -e "$R/.team/worktrees/$T-a" ] && [ -d "$R/.team/worktrees/$T-bar-x" ] \
+    && pass "own-1: clean after both teams closed keeps the prefixed team's worktree" \
+    || fail "own-1: clean keeps a closed prefixed team's worktree" "out=$out ls=$(ls "$R/.team/worktrees" 2>&1)"
+  out=$(cd "$R" && bash "$TEAM_SH" clean "$T-bar" 2>&1) || true
+  [ ! -e "$R/.team/worktrees/$T-bar-x" ] && pass "own-2: clean removes its own closed team's worktree" \
+    || fail "own-2: clean removes its own closed worktree" "out=$out"
+  rm -rf "$TEAM_REG_DIR/team-$T"*
+}
+
 # ══════════════════════════════════════════════════════════════════
 # Summary
 # ══════════════════════════════════════════════════════════════════
