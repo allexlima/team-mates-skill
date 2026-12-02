@@ -1145,21 +1145,24 @@ _st_tui_pick() {
   # shellcheck disable=SC2154 # $here is set by team.sh before it sources this lib
   local py="$here/monitor_tui.py"
   [ "${TEAM_MONITOR_UI:-auto}" != classic ] && [ -f "$py" ] || return 1
-  if python3 -c 'import sys, textual; sys.exit(not 1 <= int(textual.__version__.split(".")[0]) <= 8)' 2>/dev/null; then
-    _ST_TUI=(python3 "$py")
-    return 0
-  fi
+  local ver; ver=$(python3 -c 'import textual; print(textual.__version__)' 2>/dev/null) || ver=''
+  case ${ver%%.*} in [1-8]) _ST_TUI=(python3 "$py"); return 0 ;; esac
   if ! command -v uv >/dev/null 2>&1; then
-    _ST_WHY='Textual is not installed and uv was not found'
-    _ST_FIX='pip install textual, or install uv'
+    if [ -n "$ver" ]; then
+      _ST_WHY="Textual $ver is installed but the TUI needs Textual 1-8, and uv was not found"
+      _ST_FIX='pip install "textual>=1,<9", or install uv'
+    else
+      _ST_WHY='Textual is not installed and uv was not found'
+      _ST_FIX='pip install textual, or install uv'
+    fi
     return 1
   fi
   _st_uv_index
-  # Probe with the stdlib-only --selftest: it makes uv build the environment (the download)
-  # and keeps uv's stderr out of the pane. Offline first, so a cached run prints nothing.
-  if ! uv run --quiet --offline --script "$py" --selftest >/dev/null 2>&1; then
+  # Probe with --help: it makes uv build the environment (the download) without running the
+  # monitor, and keeps uv's stderr out of the pane. Offline first, so a cached run prints nothing.
+  if ! uv run --quiet --offline --script "$py" --help >/dev/null 2>&1; then
     printf 'monitor: installing textual with uv (first run only)...\n' >&2
-    if ! uv run --quiet --script "$py" --selftest >/dev/null 2>&1; then
+    if ! uv run --quiet --script "$py" --help >/dev/null 2>&1; then
       _ST_WHY='could not install textual: network/index error'
       _ST_FIX='pip install textual, or point uv at your index (UV_DEFAULT_INDEX / uv.toml)'
       return 1
@@ -1168,14 +1171,24 @@ _st_tui_pick() {
   _ST_TUI=(uv run --quiet --script "$py")
 }
 
-# _st_uv_index: uv's own index config wins. With none set, bridge pip's index into
-# UV_DEFAULT_INDEX (this process only). The URL may hold credentials: never print it.
+# _st_uv_index: uv's own config wins: its index env vars, UV_CONFIG_FILE / UV_NO_CONFIG, or a
+# config file where uv looks (uv.toml or pyproject [tool.uv] in $PWD or a parent, the user and
+# system uv.toml). With none, bridge pip's index into UV_DEFAULT_INDEX (this process only).
+# The URL may hold credentials: never print it.
 _st_uv_index() {
-  [ -z "${UV_DEFAULT_INDEX:-}${UV_INDEX_URL:-}${UV_INDEX:-}" ] || return 0
-  local f
-  for f in "$PWD/uv.toml" "${XDG_CONFIG_HOME:-$HOME/.config}/uv/uv.toml" /etc/uv/uv.toml; do
-    [ -f "$f" ] && return 0
+  [ -z "${UV_DEFAULT_INDEX:-}${UV_INDEX_URL:-}${UV_INDEX:-}${UV_CONFIG_FILE:-}${UV_NO_CONFIG:-}" ] || return 0
+  local d=$PWD f
+  while :; do
+    [ -f "$d/uv.toml" ] && return 0
+    [ -f "$d/pyproject.toml" ] && grep -q '^[[:space:]]*\[tool\.uv' "$d/pyproject.toml" && return 0
+    [ "$d" = / ] && break
+    d=$(dirname "$d")
   done
+  local IFS=:
+  for f in "${XDG_CONFIG_HOME:-$HOME/.config}" ${XDG_CONFIG_DIRS:-/etc/xdg} /etc; do
+    [ -f "$f/uv/uv.toml" ] && return 0
+  done
+  unset IFS
   local url=${PIP_INDEX_URL:-}
   if [ -z "$url" ] && python3 -m pip --version >/dev/null 2>&1; then
     url=$(python3 -m pip config get global.index-url 2>/dev/null || true)

@@ -197,7 +197,7 @@ mkdir -p "$W/xbin"
 printf '#!/usr/bin/env bash\nwhile [ "$1" != --script ]; do shift; done; shift; exec python3 "$@"\n' > "$W/xbin/uv"; chmod +x "$W/xbin/uv"
 sed 's|^  \*) true ;;|  close-surface) echo "$*" >> "$CMUX_LOG" ;;\n  *) true ;;|' "$W/bin/cmux" > "$W/xbin/cmux"; chmod +x "$W/xbin/cmux"
 x1() {   # x1 <exit code of the stub TUI> -> prints what cmux saw
-  printf 'import sys\nsys.exit(0 if "--selftest" in sys.argv else %s)\n' "$1" > "$SK/scripts/monitor_tui.py"; : > "$W/cmux.log"
+  printf 'import sys\nsys.exit(0 if "--help" in sys.argv else %s)\n' "$1" > "$SK/scripts/monitor_tui.py"; : > "$W/cmux.log"
   (cd "$G" && CMUX_LOG="$W/cmux.log" PATH="$W/xbin:$PATH" TEAM_MONITOR_UI=auto tmo 30 python3 -c '
 import pty, sys
 sys.exit(pty.spawn(["bash", sys.argv[1], "status", "--watch", "j1"]) >> 8)' "$SK/scripts/team.sh" >/dev/null 2>&1)
@@ -215,7 +215,7 @@ mkdir -p "$W/stub"
 cat > "$W/stub/python3" <<'SH'
 #!/usr/bin/env bash
 case "$*" in
-  *"import sys, textual"*) exit "${STUB_IMPORT_RC:-1}" ;;
+  *"import textual"*) [ -n "${STUB_TEXTUAL:-}" ] || exit 1; echo "$STUB_TEXTUAL" ;;
   "-m pip --version") exit "${STUB_PIP_RC:-0}" ;;
   "-m pip config get global.index-url") echo "${STUB_PIP_URL:-}" ;;
   *) exec /usr/bin/env python3 "$@" ;;
@@ -231,18 +231,20 @@ SH
 chmod +x "$W/stub/python3" "$W/stub/uv"
 # pick <env assignments...> -> "rc|first word of _ST_TUI|why|fix", plus the stdout+stderr in $W/pick.out
 pick_run() {
-  env -i HOME="$W/home" PATH="$W/stub:/usr/bin:/bin" UVLOG="$W/uv.log" "$@" bash -c '
+  (cd "${PICK_CWD:-$W/cwd}" && env -i HOME="$W/home" PATH="$W/stub:/usr/bin:/bin" UVLOG="$W/uv.log" "$@" bash -c '
     here=$(dirname "$1"); . "$2"; _st_tui_pick; rc=$?
-    echo "rc=$rc tui=${_ST_TUI[0]:-} why=$_ST_WHY fix=$_ST_FIX"' _ "$TEAM_SH" "$LIB" > "$W/pick.out" 2>&1
+    echo "rc=$rc tui=${_ST_TUI[0]:-} why=$_ST_WHY fix=$_ST_FIX"' _ "$TEAM_SH" "$LIB") > "$W/pick.out" 2>&1
   cat "$W/pick.out"
 }
-: > "$W/uv.log"
-o=$(pick_run STUB_IMPORT_RC=0)
+mkdir -p "$W/cwd/sub"; : > "$W/uv.log"
+o=$(pick_run STUB_TEXTUAL=8.2.8)
 case $o in *"rc=0 tui=python3"*) pass "T1: Textual importable -> python3 runs the TUI, uv never called" ;; *) fail "T1" "$o" ;; esac
 [ ! -s "$W/uv.log" ] || fail "T1b: uv ran although Textual was importable" "$(cat "$W/uv.log")"
 rm -f "$W/stub/uv.off"; mv "$W/stub/uv" "$W/uv.hide"
 o=$(pick_run)
 case $o in *"rc=1"*"Textual is not installed and uv was not found"*"install uv"*) pass "T2: no Textual and no uv -> classic, reason and fix named" ;; *) fail "T2" "$o" ;; esac
+o=$(pick_run STUB_TEXTUAL=9.0.0)
+case $o in *"rc=1"*"Textual 9.0.0 is installed but the TUI needs Textual 1-8, and uv was not found"*'textual>=1,<9'*) pass "T2b: Textual outside 1-8 and no uv -> classic, the version named" ;; *) fail "T2b" "$o" ;; esac
 mv "$W/uv.hide" "$W/stub/uv"
 : > "$W/uv.log"; o=$(pick_run STUB_UV_OFFLINE_RC=0)
 case $o in *"rc=0 tui=uv"*) pass "T3: uv with a warm cache runs the TUI" ;; *) fail "T3" "$o" ;; esac
@@ -265,10 +267,42 @@ mkdir -p "$W/home/.config/uv"; : > "$W/home/.config/uv/uv.toml"
 : > "$W/uv.log"; pick_run STUB_UV_OFFLINE_RC=0 PIP_INDEX_URL=https://pip.example/simple >/dev/null
 grep -q 'UV_DEFAULT_INDEX=unset' "$W/uv.log" && pass "T9: a uv.toml wins over pip's index" || fail "T9" "$(cat "$W/uv.log")"
 rm -rf "$W/home/.config"
-grep -q 'textual==' "$TUI" && ! grep -q 'textual>=' "$TUI" && pass "T10: the PEP 723 header pins textual exactly" || fail "T10: header pin" "$(sed -n 4p "$TUI")"
+: > "$W/uv.log"; pick_run STUB_UV_OFFLINE_RC=0 UV_CONFIG_FILE="$W/corp.toml" PIP_INDEX_URL=https://pip.example/simple >/dev/null
+grep -q 'UV_DEFAULT_INDEX=unset' "$W/uv.log" && pass "T9b: UV_CONFIG_FILE wins over pip's index" || fail "T9b" "$(cat "$W/uv.log")"
+printf '[tool.uv]\nindex-url = "https://proj.example/simple"\n' > "$W/cwd/pyproject.toml"
+: > "$W/uv.log"; PICK_CWD="$W/cwd/sub" pick_run STUB_UV_OFFLINE_RC=0 PIP_INDEX_URL=https://pip.example/simple >/dev/null
+grep -q 'UV_DEFAULT_INDEX=unset' "$W/uv.log" && pass "T9c: a parent pyproject [tool.uv] wins over pip's index" || fail "T9c" "$(cat "$W/uv.log")"
+rm -f "$W/cwd/pyproject.toml"
+# T10: parse the PEP 723 block (the spec's reference regex) as TOML; textual must carry one == / === specifier.
+t10=$(python3 -I - "$TUI" <<'PY' 2>&1
+import re, sys
+try:
+    import tomllib
+    try:
+        from packaging.requirements import Requirement
+    except ImportError:
+        from pip._vendor.packaging.requirements import Requirement
+except ImportError as e:
+    print(f"SKIP {e}"); sys.exit(0)
+RX = r"(?m)^# /// (?P<type>[a-zA-Z0-9-]+)$\s(?P<content>(^#(| .*)$\s)+)^# ///$"
+def pinned(src):
+    m = [m for m in re.finditer(RX, src) if m.group("type") == "script"]
+    if len(m) != 1:
+        return False
+    toml = "".join(l[2:] if l.startswith("# ") else l[1:] for l in m[0].group("content").splitlines(keepends=True))
+    reqs = [Requirement(d) for d in tomllib.loads(toml).get("dependencies", [])]
+    tx = [r for r in reqs if r.name.lower() == "textual"]
+    return len(tx) == 1 and len(tx[0].specifier) == 1 and next(iter(tx[0].specifier)).operator in ("==", "===") \
+        and "*" not in str(tx[0].specifier)
+fake = lambda dep: f'# /// script\n# dependencies = ["{dep}"]\n# ///\n'
+assert not pinned(fake("textual>=1,<9")) and not pinned(fake("textual==8.*")) and pinned(fake("textual === 8.2.8"))
+print("OK" if pinned(open(sys.argv[1]).read()) else "NOT PINNED")
+PY
+)
+case $t10 in OK) pass "T10: the PEP 723 header pins textual to one exact version" ;; SKIP*) pass "T10: skipped ($t10)" ;; *) fail "T10: header pin" "$t10" ;; esac
 # A TUI that exits with an unexpected code: the pane says why (pty, so stdout is a terminal).
 if [ -d "$SK/scripts" ]; then
-  printf 'import sys\nsys.exit(0 if "--selftest" in sys.argv else 3)\n' > "$SK/scripts/monitor_tui.py"
+  printf 'import sys\nsys.exit(0 if "--help" in sys.argv else 3)\n' > "$SK/scripts/monitor_tui.py"
   o=$(cd "$G" && PATH="$W/xbin:$PATH" TEAM_MONITOR_UI=auto tmo 8 python3 -c '
 import pty, sys
 pty.spawn(["bash", sys.argv[1], "status", "--watch", "j1"])' "$SK/scripts/team.sh" 2>&1 | tr -d '\r')
