@@ -1171,20 +1171,13 @@ _st_tui_pick() {
   _ST_TUI=(uv run --quiet --script "$py")
 }
 
-# _st_uv_index: uv's own config wins: its index env vars, UV_CONFIG_FILE / UV_NO_CONFIG, or a
-# config file where uv looks (uv.toml or pyproject [tool.uv] in $PWD or a parent, the user and
-# system uv.toml). With none, bridge pip's index into UV_DEFAULT_INDEX (this process only).
+# _st_uv_index: uv's own config wins: its index env vars, UV_CONFIG_FILE / UV_NO_CONFIG, or the
+# user or system uv.toml. `uv run --script` ignores uv.toml / pyproject in $PWD and its parents,
+# so those do not count. With none, bridge pip's index into UV_DEFAULT_INDEX (this process only).
 # The URL may hold credentials: never print it.
 _st_uv_index() {
   [ -z "${UV_DEFAULT_INDEX:-}${UV_INDEX_URL:-}${UV_INDEX:-}${UV_CONFIG_FILE:-}${UV_NO_CONFIG:-}" ] || return 0
-  local d=$PWD f
-  while :; do
-    [ -f "$d/uv.toml" ] && return 0
-    [ -f "$d/pyproject.toml" ] && grep -Eq '^[[:space:]]*\[\[?tool\.uv[].]' "$d/pyproject.toml" && return 0
-    [ "$d" = / ] && break
-    d=$(dirname "$d")
-  done
-  local IFS=:
+  local f IFS=:
   for f in "${XDG_CONFIG_HOME:-$HOME/.config}" ${XDG_CONFIG_DIRS:-/etc/xdg} /etc; do
     [ -f "$f/uv/uv.toml" ] && return 0
   done

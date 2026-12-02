@@ -269,15 +269,10 @@ grep -q 'UV_DEFAULT_INDEX=unset' "$W/uv.log" && pass "T9: a uv.toml wins over pi
 rm -rf "$W/home/.config"
 : > "$W/uv.log"; pick_run STUB_UV_OFFLINE_RC=0 UV_CONFIG_FILE="$W/corp.toml" PIP_INDEX_URL=https://pip.example/simple >/dev/null
 grep -q 'UV_DEFAULT_INDEX=unset' "$W/uv.log" && pass "T9b: UV_CONFIG_FILE wins over pip's index" || fail "T9b" "$(cat "$W/uv.log")"
-printf '[tool.uv]\nindex-url = "https://proj.example/simple"\n' > "$W/cwd/pyproject.toml"
-: > "$W/uv.log"; PICK_CWD="$W/cwd/sub" pick_run STUB_UV_OFFLINE_RC=0 PIP_INDEX_URL=https://pip.example/simple >/dev/null
-grep -q 'UV_DEFAULT_INDEX=unset' "$W/uv.log" && pass "T9c: a parent pyproject [tool.uv] wins over pip's index" || fail "T9c" "$(cat "$W/uv.log")"
+# uv run --script ignores a project's uv config (checked live on uv 0.12), so a cwd pyproject must not stop the bridge.
 printf '[[tool.uv.index]]\nurl = "https://proj.example/simple"\ndefault = true\n' > "$W/cwd/pyproject.toml"
 : > "$W/uv.log"; PICK_CWD="$W/cwd/sub" pick_run STUB_UV_OFFLINE_RC=0 PIP_INDEX_URL=https://pip.example/simple >/dev/null
-grep -q 'UV_DEFAULT_INDEX=unset' "$W/uv.log" && pass "T9d: a parent pyproject [[tool.uv.index]] wins over pip's index" || fail "T9d" "$(cat "$W/uv.log")"
-printf '[tool.uvicorn]\nport = 8000\n' > "$W/cwd/pyproject.toml"
-: > "$W/uv.log"; PICK_CWD="$W/cwd/sub" pick_run STUB_UV_OFFLINE_RC=0 PIP_INDEX_URL=https://pip.example/simple >/dev/null
-grep -q 'UV_DEFAULT_INDEX=https://pip.example/simple' "$W/uv.log" && pass "T9e: an unrelated [tool.uvicorn] table does not stop the bridge" || fail "T9e" "$(cat "$W/uv.log")"
+grep -q 'UV_DEFAULT_INDEX=https://pip.example/simple' "$W/uv.log" && pass "T9c: a project pyproject [[tool.uv.index]] (ignored by uv run --script) does not stop the bridge" || fail "T9c" "$(cat "$W/uv.log")"
 rm -f "$W/cwd/pyproject.toml"
 # T10: parse the PEP 723 block (the spec's reference regex) as TOML; textual must carry one == / === specifier.
 t10=$(python3 -I - "$TUI" <<'PY' 2>&1
