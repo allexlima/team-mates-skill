@@ -209,6 +209,24 @@ else
   echo "SKIP  X11: tmux not installed"
 fi
 
+# X13: a teammate on the DEFAULT server keeps a bare pane ref. tmux itself is the oracle for the
+# socket path: it resolves symlinks (macOS /var -> /private/var), so an unresolved compare would tag it.
+if [ -n "$REAL_TMUX" ]; then
+  tt="$W/tt"; mkdir -m 700 "$tt"
+  env -u TMUX PATH="$RP" TMUX_TMPDIR="$tt" "$REAL_TMUX" new-session -d -s t -x 200 -y 50
+  lead=$(env -u TMUX TMUX_TMPDIR="$tt" "$REAL_TMUX" display -p -t t '#{pane_id}')
+  spath=$(env -u TMUX TMUX_TMPDIR="$tt" "$REAL_TMUX" display -p -t t '#{socket_path}')
+  o=$(cd "$R" && env -u TEAM_TMUX_SOCKET PATH="$RP" TMUX_TMPDIR="$tt" TMUX="$spath,1,0" TMUX_PANE="$lead" bash "$TEAM_SH" spawn x13 a "$RUN/prompts/p.md" sonnet 2>&1); rc=$?
+  p13=$(awk '{print $2}' "$(REG x13)" 2>/dev/null)
+  (cd "$R" && env -u TEAM_TMUX_SOCKET PATH="$RP" TMUX_TMPDIR="$tt" TMUX="$spath,1,0" TMUX_PANE="$lead" bash "$TEAM_SH" close x13 >/dev/null 2>&1)
+  env -u TMUX TMUX_TMPDIR="$tt" "$REAL_TMUX" kill-server 2>/dev/null || true
+  { [ $rc = 0 ] && [[ $p13 =~ ^%[0-9]+$ ]]; } \
+    && pass "X13: real tmux: a teammate on the default server is recorded as a bare pane id" \
+    || fail "X13: default-server ref" "rc=$rc p13=[$p13] spath=$spath o=$o"
+else
+  echo "SKIP  X13: tmux not installed"
+fi
+
 echo; echo "tmux: $passes passed, $fails failed"
 [ "$fails" = 0 ] || exit 1
 echo "all passed ($passes cases)"
