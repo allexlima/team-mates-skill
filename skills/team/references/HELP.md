@@ -312,8 +312,8 @@ A bad dir (not a real directory you own with mode 700, or a symlink) exits 3 wit
   **Behind a private package index or proxy**, uv cannot reach pypi.org. Point uv at your
   index with its own settings, which always win: `UV_DEFAULT_INDEX` (or `UV_INDEX_URL` /
   `UV_INDEX`) in the environment, or a `[[index]]` entry with `default = true` in `uv.toml`
-  (`./uv.toml`, `~/.config/uv/uv.toml` or `/etc/uv/uv.toml`). When uv has none of these, the
-  monitor reuses your pip index (`PIP_INDEX_URL`, else `pip config get global.index-url`) for
+  (`./uv.toml`, `~/.config/uv/uv.toml` or `/etc/uv/uv.toml`). Only when none of those variables
+  is set and none of those `uv.toml` files exists (whatever it holds), the monitor reuses your pip index (`PIP_INDEX_URL`, else `pip config get global.index-url`) for
   that one monitor process; the URL is never printed. Or skip uv: `pip install textual`.
   `TEAM_MONITOR_UI=classic` skips all of this and keeps the classic pane, silently.
   The transitive dependencies of Textual resolve from the index and are not hash-pinned. It shows the
