@@ -1180,7 +1180,7 @@ _st_uv_index() {
   local d=$PWD f
   while :; do
     [ -f "$d/uv.toml" ] && return 0
-    [ -f "$d/pyproject.toml" ] && grep -q '^[[:space:]]*\[tool\.uv' "$d/pyproject.toml" && return 0
+    [ -f "$d/pyproject.toml" ] && grep -Eq '^[[:space:]]*\[\[?tool\.uv[].]' "$d/pyproject.toml" && return 0
     [ "$d" = / ] && break
     d=$(dirname "$d")
   done
