@@ -296,28 +296,33 @@ A bad dir (not a real directory you own with mode 700, or a symlink) exits 3 wit
   line), STEP keeps the `k/N`, and `status --json` carries it as `step_k` and `step_n`. All of these are **self-reported** — the teammate's own estimate,
   since no measured per-teammate progress signal exists — so treat them as a rough
   indication, not a measurement.
-- **The TUI monitor.** When the status pane is a terminal, it runs the full-screen monitor
-  in `scripts/monitor_tui.py` instead of the frame above. It looks for Textual in this order:
-  (1) importable by `python3` (version 1 to 8): used as is, nothing is downloaded;
-  (2) `uv` installed: `uv run --script` fetches `textual==8.2.8`, the exact pin in the
-  script's header, on the first open (the pane prints `monitor: installing textual with uv
-  (first run only)...`; nothing is printed once uv's cache is warm);
-  (3) neither: the classic pane. Whenever the TUI is skipped for a reason other than your
-  choice, the pane prints one line to stderr, waits 3 s, and then shows the classic pane:
+- **Where the TUI comes from.** When the status pane is a terminal, it runs the full-screen
+  monitor in `scripts/monitor_tui.py` instead of the frame above. It looks for Textual in
+  this order:
+  1. `python3` can import it (version 1 to 8): used as is, nothing downloads.
+  2. `uv` is installed: `uv run --script` fetches `textual==8.2.8`, the exact pin in the
+     script's header, on the first open. The pane prints `monitor: installing textual with
+     uv (first run only)...`; with uv's cache warm it prints nothing.
+  3. Neither: the classic pane.
+
+  If the TUI is skipped for any reason other than your choice, the pane prints one line to
+  stderr, waits 3 s, then shows the classic pane:
   `monitor: TUI unavailable (<reason>); using text monitor. Fix: <fix>. See /team --help.`
   The reasons are `Textual is not installed and uv was not found` (fix: `pip install
   textual`, or install uv), `could not install textual: network/index error` (fix: `pip
   install textual`, or point uv at your index), and `the TUI stopped with exit code N` (fix:
   run `team.sh status --watch <team>` by hand to see the error).
+  `TEAM_MONITOR_UI=classic` skips all of this and keeps the classic pane, silently.
+
   **Behind a private package index or proxy**, uv cannot reach pypi.org. Point uv at your
   index with its own settings, which always win: `UV_DEFAULT_INDEX` (or `UV_INDEX_URL` /
-  `UV_INDEX`) in the environment, or a `[[index]]` entry with `default = true` in `uv.toml`
-  (`./uv.toml`, `~/.config/uv/uv.toml` or `/etc/uv/uv.toml`). Only when none of those variables
-  is set and none of those `uv.toml` files exists (whatever it holds), the monitor reuses your pip index (`PIP_INDEX_URL`, else `pip config get global.index-url`) for
-  that one monitor process; the URL is never printed. Or skip uv: `pip install textual`.
-  `TEAM_MONITOR_UI=classic` skips all of this and keeps the classic pane, silently.
-  The transitive dependencies of Textual resolve from the index and are not hash-pinned. It shows the
-  same states, NEEDS YOU rows, overall % and team ETA (it reads `team.sh status --json` and
+  `UV_INDEX`) in the environment, or a `[[index]]` entry with `default = true` in a
+  `uv.toml` (`./uv.toml`, `~/.config/uv/uv.toml` or `/etc/uv/uv.toml`). If no such variable
+  is set and no such `uv.toml` file exists (whatever it holds), the monitor reuses your pip
+  index (`PIP_INDEX_URL`, else `pip config get global.index-url`) for that one monitor
+  process and never prints the URL. Or skip uv with `pip install textual`. Textual's own
+  dependencies resolve from the index and are not hash-pinned.
+- **The TUI monitor.** It shows the same states, NEEDS YOU rows, overall % and team ETA (it reads `team.sh status --json` and
   shows those numbers as they are, so both monitors always agree), plus: one card per live
   teammate (state, task, step, a progress bar, its own ETA, a sparkline of its % over time,
   the tool call in flight and how long it has run, context use and output tokens), the backlog
