@@ -232,7 +232,7 @@ chmod +x "$W/stub/python3" "$W/stub/uv"
 # pick <env assignments...> -> "rc|first word of _ST_TUI|why|fix", plus the stdout+stderr in $W/pick.out
 pick_run() {
   (cd "${PICK_CWD:-$W/cwd}" && env -i HOME="$W/home" PATH="$W/stub:/usr/bin:/bin" UVLOG="$W/uv.log" "$@" bash -c '
-    here=$(dirname "$1"); . "$2"; _st_tui_pick; rc=$?
+    here=${PICK_HERE:-$(dirname "$1")}; . "$2"; _st_tui_pick; rc=$?
     echo "rc=$rc tui=${_ST_TUI[0]:-} why=$_ST_WHY fix=$_ST_FIX"' _ "$TEAM_SH" "$LIB") > "$W/pick.out" 2>&1
   cat "$W/pick.out"
 }
@@ -269,15 +269,23 @@ grep -q 'UV_DEFAULT_INDEX=unset' "$W/uv.log" && pass "T9: a uv.toml wins over pi
 rm -rf "$W/home/.config"
 : > "$W/uv.log"; pick_run STUB_UV_OFFLINE_RC=0 UV_CONFIG_FILE="$W/corp.toml" PIP_INDEX_URL=https://pip.example/simple >/dev/null
 grep -q 'UV_DEFAULT_INDEX=unset' "$W/uv.log" && pass "T9b: UV_CONFIG_FILE wins over pip's index" || fail "T9b" "$(cat "$W/uv.log")"
-# uv run --script ignores a project's uv config (checked live on uv 0.12), so a cwd pyproject must not stop the bridge.
-printf '[[tool.uv.index]]\nurl = "https://proj.example/simple"\ndefault = true\n' > "$W/cwd/pyproject.toml"
-: > "$W/uv.log"; PICK_CWD="$W/cwd/sub" pick_run STUB_UV_OFFLINE_RC=0 PIP_INDEX_URL=https://pip.example/simple >/dev/null
-grep -q 'UV_DEFAULT_INDEX=https://pip.example/simple' "$W/uv.log" && pass "T9c: a project pyproject [[tool.uv.index]] (ignored by uv run --script) does not stop the bridge" || fail "T9c" "$(cat "$W/uv.log")"
-rm -f "$W/cwd/pyproject.toml"
-# Same for a cwd uv.toml pointing at a dead index (127.0.0.1:9): uv never reads it for --script.
+# uv finds project config from the SCRIPT's directory upward, not the cwd (live check, uv 0.12.10:
+# with the script under a dir holding uv.toml the dead index 127.0.0.1:9 was contacted; with only the cwd holding it, never).
+mkdir -p "$W/proj/scripts"; : > "$W/proj/scripts/monitor_tui.py"
+printf '[[index]]\nurl = "http://127.0.0.1:9/simple"\ndefault = true\n' > "$W/proj/uv.toml"
+: > "$W/uv.log"; pick_run PICK_HERE="$W/proj/scripts" STUB_UV_OFFLINE_RC=0 PIP_INDEX_URL=https://pip.example/simple >/dev/null
+grep -q 'UV_DEFAULT_INDEX=unset' "$W/uv.log" && pass "T9c: a uv.toml above the script wins over pip's index" || fail "T9c" "$(cat "$W/uv.log")"
+rm -f "$W/proj/uv.toml"
+printf '[[tool.uv.index]]\nurl = "https://proj.example/simple"\ndefault = true\n' > "$W/proj/pyproject.toml"
+: > "$W/uv.log"; pick_run PICK_HERE="$W/proj/scripts" STUB_UV_OFFLINE_RC=0 PIP_INDEX_URL=https://pip.example/simple >/dev/null
+grep -q 'UV_DEFAULT_INDEX=unset' "$W/uv.log" && pass "T9d: a pyproject [[tool.uv.index]] above the script wins over pip's index" || fail "T9d" "$(cat "$W/uv.log")"
+printf '[tool.uvicorn]\nx = 1\n' > "$W/proj/pyproject.toml"
+: > "$W/uv.log"; pick_run PICK_HERE="$W/proj/scripts" STUB_UV_OFFLINE_RC=0 PIP_INDEX_URL=https://pip.example/simple >/dev/null
+grep -q 'UV_DEFAULT_INDEX=https://pip.example/simple' "$W/uv.log" && pass "T9e: [tool.uvicorn] is not uv config; the bridge still runs" || fail "T9e" "$(cat "$W/uv.log")"
+rm -f "$W/proj/pyproject.toml"
 printf '[[index]]\nurl = "http://127.0.0.1:9/simple"\ndefault = true\n' > "$W/cwd/uv.toml"
-: > "$W/uv.log"; PICK_CWD="$W/cwd" pick_run STUB_UV_OFFLINE_RC=0 PIP_INDEX_URL=https://pip.example/simple >/dev/null
-grep -q 'UV_DEFAULT_INDEX=https://pip.example/simple' "$W/uv.log" && pass "T9d: a cwd uv.toml (ignored by uv run --script) does not stop the bridge" || fail "T9d" "$(cat "$W/uv.log")"
+: > "$W/uv.log"; pick_run STUB_UV_OFFLINE_RC=0 PIP_INDEX_URL=https://pip.example/simple >/dev/null
+grep -q 'UV_DEFAULT_INDEX=https://pip.example/simple' "$W/uv.log" && pass "T9f: a uv.toml only in the cwd is not read by uv for --script; the bridge runs" || fail "T9f" "$(cat "$W/uv.log")"
 rm -f "$W/cwd/uv.toml"
 # T10: parse the PEP 723 block (the spec's reference regex) as TOML; textual must carry one == / === specifier.
 t10=$(python3 -I - "$TUI" <<'PY' 2>&1

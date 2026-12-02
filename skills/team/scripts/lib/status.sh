@@ -1182,6 +1182,13 @@ _st_uv_index() {
     [ -f "$f/uv/uv.toml" ] && return 0
   done
   unset IFS
+  # uv finds project config from the SCRIPT's directory upward (not the cwd): checked live, uv 0.12.10.
+  local d=$here
+  while [ -n "$d" ] && [ "$d" != / ]; do
+    [ -f "$d/uv.toml" ] && return 0
+    [ -f "$d/pyproject.toml" ] && grep -Eq '^[[:space:]]*\[\[?tool\.uv[].]' "$d/pyproject.toml" 2>/dev/null && return 0
+    d=${d%/*}
+  done
   local url=${PIP_INDEX_URL:-}
   if [ -z "$url" ] && python3 -m pip --version >/dev/null 2>&1; then
     url=$(python3 -m pip config get global.index-url 2>/dev/null || true)
