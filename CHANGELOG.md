@@ -18,10 +18,10 @@ All notable changes to this project are recorded here. The format follows
 
 ### Fixed
 
-- A monitor that could not fetch Textual (for example behind a private package
-  index, issue #33 from Leticia Santos) no longer drops to the text monitor
-  silently: it prints one line with the reason and the fix, then pauses 3 s.
-  `HELP.md` explains how to point uv at your index.
+- When the monitor cannot fetch Textual (for example behind a private package
+  index, issue #33 from Leticia Santos), it prints one line with the reason and
+  the fix, pauses 3 s, then shows the text monitor. It used to fall back
+  without a word. `HELP.md` explains how to point uv at your index.
 - A lead whose `$TMUX` is unset no longer loses teammates opened on a
   non-default tmux server (`-L`/`-S`): their registry ref records the socket
   as `%N@<socket path>`.

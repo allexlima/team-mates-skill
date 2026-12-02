@@ -44,9 +44,10 @@ Reported by tm2-tui (branch `feat/tui-monitor`); not re-measured here.
 
 - [ ] The hook-skip denies (`--disallowedTools`) still miss git global-option forms (`-C`, `-c`),
       wrappers (`sh -c`, `/usr/bin/git`) and combined flags such as `-an`. The PreToolUse fence
-      (`plugin/hooks/fence.py`) now blocks all of those (checked 2026-12-02), so what is left is a
-      teammate with no run dir, or a session where the plugin's hooks never run (for example a
-      managed `allowManagedHooksOnly` policy): there only the `--disallowedTools` rule applies.
+      (`plugin/hooks/fence.py`) blocks all of those (checked 2026-12-02). Two cases are still
+      exposed, and only the `--disallowedTools` rule applies there: a teammate with no run dir,
+      and a session where the plugin's hooks never run (for example under a managed
+      `allowManagedHooksOnly` policy).
 
 ## Security
 

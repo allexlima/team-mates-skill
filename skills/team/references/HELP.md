@@ -384,13 +384,13 @@ available and fit the run; `--no-caveman` and `--no-gate` are the opt-outs.
 - Non-haiku teammates start in auto permission mode (set TEAM_PERMISSION_MODE to override)
   with this pre-approved allowlist, so routine local work doesn't stop on a prompt (the
   `_team_allow` list in team.sh): Read, Glob, Grep, Agent, SendMessage,
-  ListAgents, and Edit/Write (never bare: on a build run, scoped to the teammate's own
-  worktree plus its report, status file and `tasks.md`; on other runs, scoped to that report,
-  status file and `tasks.md` plus the paths listed under `owns:` on the `tasks.md` lines that
-  name the teammate. Paths are project-root-relative and a directory covers everything under it;
-  `any:` lines, other teammates' lines, `read-only`, `-`, absolute paths and `..` are not
-  pre-approved. The list is read once at spawn, so a task handed over later counts only after
-  a respawn or `spawn --resume`); Bash for `git status/diff/log/show/add/commit`, `ls`, `cat`, `head`, `tail`,
+  ListAgents, and Edit/Write, always scoped. On a build run that means the teammate's own worktree plus
+  its report, status file and `tasks.md`. On other runs it means that report, status file and
+  `tasks.md` plus the paths under `owns:` on the `tasks.md` lines that name the teammate (paths
+  are project-root-relative, and a directory covers everything under it). `any:` lines, other
+  teammates' lines, `read-only`, `-`, absolute paths and `..` are not pre-approved. The list is
+  read once at spawn, so a task handed over later counts only after a respawn or
+  `spawn --resume`. Bash for `git status/diff/log/show/add/commit`, `ls`, `cat`, `head`, `tail`,
   `wc`, `grep`, `rg`, `bash -n`, `pytest`, `python3 -m pytest`, `make test`, `npm test`,
   `ruff`, `cmux notify`, `no-mistakes axi`, and team.sh `facts-lint`/`status`; and the Chrome
   DevTools MCP tools (UI QA needs Google Chrome stable and the MCP enabled; see the
