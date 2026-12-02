@@ -6,11 +6,39 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The monitor looks for Textual in a fixed order: importable by `python3`, then
+  `uv run --script` with `textual==8.2.8` pinned in the script header, then the
+  text monitor. A pip index is reused for uv when uv has no index config of its
+  own. The text monitor is now a fallback that says why it is running.
+- On a run without worktrees, a non-haiku teammate no longer gets bare
+  `Edit`/`Write`. It is pre-approved for its own report, status file and
+  `tasks.md`, plus the paths on its `owns:` lines in `tasks.md`, read at spawn.
+
 ### Fixed
 
+- A monitor that could not fetch Textual (for example behind a private package
+  index, issue #33 from Leticia Santos) no longer drops to the text monitor
+  silently: it prints one line with the reason and the fix, then pauses 3 s.
+  `HELP.md` explains how to point uv at your index.
 - A lead whose `$TMUX` is unset no longer loses teammates opened on a
   non-default tmux server (`-L`/`-S`): their registry ref records the socket
   as `%N@<socket path>`.
+- `team.sh clean <team>` no longer removes a closed sibling team's worktrees
+  (`clean foo` and `foo-bar`): each worktree records the team that spawned it
+  in its git admin dir, and the record survives `close`. Worktrees spawned
+  before this release have no record and keep the old rule.
+
+### Security
+
+- The PreToolUse fence now limits a teammate's edits inside the run dir to its
+  own report, status file and `tasks.md`; before, it allowed every file there,
+  including other teammates' reports and prompts.
+- The monitor's download is pinned to one Textual version and happens only when
+  `python3` has no Textual and `uv` is installed. The README has a Security
+  section covering what the skill runs, downloads and writes, in answer to the
+  skills.sh audit of 0.2.1.
 
 ## [0.2.1] - 2026-11-24
 
