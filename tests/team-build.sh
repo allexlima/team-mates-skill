@@ -1146,13 +1146,13 @@ $TM-o — model: sonnet — spec: new
 - [x] T3 $TM-o: c — owns: read-only — needs: T1
 - [ ] T4 $TM-o: d — owns: ../esc.txt, /etc/passwd, x),Bash(rm:*) — needs: -
 - [ ] T5 any: e — owns: src/any.py — needs: -
-- [ ] T6 $TM-o: f — owns: src/f.py (see, zqnote here), gen — needs: -
+- [ ] T6 $TM-o: f — owns: src/f.py (see, zqnote here), gen, \`src/tick.py\` — needs: -
 EOF
   _reset_logs
   (cd "$R" && bash "$TEAM_SH" spawn "$TM" o "$pf" sonnet) >/dev/null 2>&1 || true
   a=$(_allow_of); miss='' bad=''
   for p in "$R" "$(cd "$R" && pwd -P)"; do
-    for e in "Edit(/$p/src/a.py)" "Edit(/$p/docs/**)" "Edit(/$p/src/f.py)" "Edit(/$p/gen)" "Edit(/$p/gen/**)"; do case ",$a," in *",$e,"*) ;; *) miss+=" $e" ;; esac; done
+    for e in "Edit(/$p/src/a.py)" "Edit(/$p/docs/**)" "Edit(/$p/src/f.py)" "Edit(/$p/gen)" "Edit(/$p/gen/**)" "Edit(/$p/src/tick.py)"; do case ",$a," in *",$e,"*) ;; *) miss+=" $e" ;; esac; done
   done
   for p in "$RUNP" "$(cd "$RUNP" && pwd -P)"; do
     for e in "Edit(/$p/reports/o.md)" "Edit(/$p/tasks.md)" "Edit(/$p/status/o.txt)"; do

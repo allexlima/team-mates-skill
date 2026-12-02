@@ -424,7 +424,7 @@ _owned_paths() {
       gsub(/\([^)]*\)/, "", o)
       n = split(o, it, ",")
       for (k = 1; k <= n; k++) {
-        f = it[k]; sub(/^[ \t]+/, "", f); sub(/[ \t].*$/, "", f)
+        f = it[k]; sub(/^[ \t]+/, "", f); sub(/[ \t].*$/, "", f); gsub(/^[`"\047]+|[`"\047]+$/, "", f)
         if (f == "" || f == "-" || f == "read-only" || f ~ /^\// || f ~ /(^|\/)\.\.(\/|$)/) continue
         if (f !~ /^[A-Za-z0-9._@+-][A-Za-z0-9._\/@+-]*$/) continue
         print f
