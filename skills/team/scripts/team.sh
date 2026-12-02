@@ -1158,7 +1158,11 @@ if [ "$rundir" != - ] && [ -f "$plugin/hooks/hooks.json" ]; then
   done
   chmod 700 "$scratch"
   envs+=" TEAM_EVENTS_FILE=$(printf %q "$ev/$role.jsonl") TEAM_SCRATCH=$(printf %q "$scratch")"
-  envs+=" TEAM_FENCE_ROOTS=$(printf %q "$dir:$rundir:$scratch")"
+  # The fence (plugin/hooks/fence.py): its dir and scratch dir, but in the run dir only its own files.
+  # Single-quoted, not %q: tmux runs the command in the user's shell, and zsh expands an unquoted
+  # `=word` after a `:` in an assignment (=cmd -> its path), which %q leaves bare.
+  fr="$dir:$scratch:-$rundir:=$rundir/reports/$role.md:=$rundir/status/$role.txt:=$rundir/tasks.md"
+  sq="'\\''"; envs+=" TEAM_FENCE_ROOTS='${fr//\'/$sq}'"
   plugarg=" --plugin-dir=$(printf %q "$(cd "$plugin" && pwd)")"
 elif [ "$rundir" = - ]; then
   echo "no run dir: teammate runs without the event log and fence" >&2
