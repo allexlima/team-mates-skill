@@ -309,19 +309,24 @@ A bad dir (not a real directory you own with mode 700, or a symlink) exits 3 wit
   stderr, waits 3 s, then shows the classic pane:
   `monitor: TUI unavailable (<reason>); using text monitor. Fix: <fix>. See /team --help.`
   The reasons are `Textual is not installed and uv was not found` (fix: `pip install
-  textual`, or install uv), `could not install textual: network/index error` (fix: `pip
-  install textual`, or point uv at your index), and `the TUI stopped with exit code N` (fix:
-  run `team.sh status --watch <team>` by hand to see the error).
+  textual`, or install uv), `Textual <version> is installed but the TUI needs Textual 1-8,
+  and uv was not found` (fix: `pip install "textual>=1,<9"`, or install uv), `could not
+  install textual: network/index error` (fix: `pip install textual`, or point uv at your
+  index), and `the TUI stopped with exit code N` (fix: run the TUI command it prints, ending
+  in `--team <team>`, by hand to see the error).
   `TEAM_MONITOR_UI=classic` skips all of this and keeps the classic pane, silently.
 
   **Behind a private package index or proxy**, uv cannot reach pypi.org. Point uv at your
   index with its own settings, which always win: `UV_DEFAULT_INDEX` (or `UV_INDEX_URL` /
-  `UV_INDEX`) in the environment, or a `[[index]]` entry with `default = true` in a
-  `uv.toml` (`./uv.toml`, `~/.config/uv/uv.toml` or `/etc/uv/uv.toml`). If no such variable
-  is set and no such `uv.toml` file exists (whatever it holds), the monitor reuses your pip
-  index (`PIP_INDEX_URL`, else `pip config get global.index-url`) for that one monitor
-  process and never prints the URL. Or skip uv with `pip install textual`. Textual's own
-  dependencies resolve from the index and are not hash-pinned.
+  `UV_INDEX`) in the environment, or a `[[index]]` entry with `default = true` in a user or
+  system `uv.toml` (`$XDG_CONFIG_HOME/uv/uv.toml`, default `~/.config/uv/uv.toml`; any
+  `$XDG_CONFIG_DIRS` entry, default `/etc/xdg/uv/uv.toml`; or `/etc/uv/uv.toml`). A
+  `uv.toml` or `pyproject.toml` in the current directory is ignored, because
+  `uv run --script` ignores them. If none of those variables (including `UV_CONFIG_FILE` and
+  `UV_NO_CONFIG`) is set and none of those files exists (whatever it holds), the monitor
+  reuses your pip index (`PIP_INDEX_URL`, else `pip config get global.index-url`) for that
+  one monitor process and never prints the URL. Or skip uv with `pip install textual`.
+  Textual's own dependencies resolve from the index and are not hash-pinned.
 - **The TUI monitor.** It shows the same states, NEEDS YOU rows, overall % and team ETA (it reads `team.sh status --json` and
   shows those numbers as they are, so both monitors always agree), plus: one card per live
   teammate (state, task, step, a progress bar, its own ETA, a sparkline of its % over time,
