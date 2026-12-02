@@ -45,8 +45,6 @@ Reported by tm2-tui (branch `feat/tui-monitor`); not re-measured here.
 
 ## Permissions
 
-- [ ] Outside a build run, non-haiku teammates still get bare Edit and Write (any path). Scope
-      them to the teammate's owned files.
 - [ ] The hook-skip denies (`--disallowedTools`) miss git global-option forms (`-C`, `-c`),
       wrappers (`sh -c`, `/usr/bin/git`) and combined flags such as `-an`. They need a PreToolUse
       fence; see "Hook fence and cleanup".
@@ -59,19 +57,10 @@ Cleanup). What is left:
 - [ ] No test uses a second user, so "a registry dir owned by someone else is refused" is checked
       only by reading `_reg_dir` (`[ -O ]`), not by running it. Needs a second account or root.
 
-## tmux backend
-
-- [ ] `_mux_titles` (`skills/team/scripts/lib/mux.sh`) follows `$TMUX`, so `tmux -L` and `-S` work
-      when the lead runs inside tmux. It still reads teammates as gone when `$TMUX` is unset
-      (a lead that runs outside tmux but opened teammates on a non-default server).
-
 ## Hook fence and cleanup
 
 Reported by tm2-hooks (`feat/hook-spawn`, `feat/hook-fence`); the fence list was probed by tm2-hooks against its tip, not re-checked here.
 
-- [ ] After `close`, `clean <team>` tells its worktrees from a prefixed team's (`foo`, `foo-bar`)
-      only through the other team's registry, so a sibling team that was also closed can lose its
-      committed worktrees (branches stay). Record team ownership somewhere that survives `close`.
 - [ ] `TEAM_FENCE_ROOTS` is `:`-separated, so a worktree or run path containing `:` splits into
       wrong roots. It fails closed (writes there are denied). Fix only if someone hits it.
 - [ ] The PreToolUse fence (feat/hook-fence @8018736) covers Edit/Write/MultiEdit/NotebookEdit
@@ -86,6 +75,3 @@ Reported by tm2-hooks (`feat/hook-spawn`, `feat/hook-fence`); the fence list was
 - [ ] The fence fails safe, so it also denies some harmless commands: a key-only read such as
       `git config core.hooksPath`, `git commit -m --no-verify` (the flag is only message text),
       and a heredoc whose text mentions `git commit -n`. Accepted for now.
-- [ ] `TEAM_FENCE_ROOTS` holds the whole run dir, so a teammate can edit other teammates'
-      reports, prompts and status files. Narrow it to the teammate's own status and report
-      files plus `tasks.md`.
