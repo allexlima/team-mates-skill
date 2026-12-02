@@ -104,6 +104,9 @@ check "fence: exact file root allowed" '[ "$(fence "$R3" "{\"file_path\":\"$W/ru
 check "fence: sibling of exact file denied" '[ "$(fence "$R3" "{\"file_path\":\"$W/run/other.md\"}")" = deny ]'
 check "fence: own file under excluded dir allowed" '[ "$(fence "$R3" "{\"file_path\":\"$W/wt/run/mine.md\"}")" = allow ]'
 check "fence: other file under excluded dir denied" '[ "$(fence "$R3" "{\"file_path\":\"$W/wt/run/theirs.md\"}")" = deny ]'
+if [ -d "$W/WT/RUN" ]; then # case-insensitive FS: a case-varied path must not skip the exclusion
+  check "fence: case-varied path under excluded dir denied" '[ "$(fence "$R3" "{\"file_path\":\"$W/wt/RUN/theirs.md\"}")" = deny ]'
+fi
 check "fence: dir root outside exclusion still allowed" '[ "$(fence "$R3" "{\"file_path\":\"$W/wt/sub/a.txt\"}")" = allow ]'
 check "fence: exact root that is a dir grants nothing" '[ "$(fence "=$W/run" "{\"file_path\":\"$W/run/x.md\"}")" = deny ]'
 check "fence: exact root symlinked elsewhere denied" '[ "$(fence "=$W/run/link.md" "{\"file_path\":\"$W/run/link.md\"}")" = deny ]'

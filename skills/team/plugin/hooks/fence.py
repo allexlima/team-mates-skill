@@ -220,7 +220,26 @@ def under(r):
 
 if real in files and not os.path.isdir(real):
     sys.exit(0)
-if any(map(under, excluded)):
+def inode(p):
+    try:
+        st = os.stat(p)
+        return st.st_dev, st.st_ino
+    except OSError:
+        return None
+
+
+def in_excluded():  # by identity, not spelling: a case-insensitive FS must not skip the exclusion
+    ids = set(filter(None, map(inode, excluded)))
+    p = real
+    while True:
+        if inode(p) in ids:
+            return True
+        if os.path.dirname(p) == p:
+            return any(map(under, excluded))
+        p = os.path.dirname(p)
+
+
+if in_excluded():
     deny("in the run dir this teammate may edit only its own report, status file and tasks.md")
 if not any(map(under, roots)):
     deny("this teammate may edit only its worktree and run files")
