@@ -421,6 +421,7 @@ _owned_paths() {
       split(substr(l, 7), w, " "); if (w[2] != t":") next
       i = index(l, " owns: "); if (!i) next
       o = substr(l, i + 7); j = index(o, " — "); if (j) o = substr(o, 1, j - 1)
+      gsub(/\([^)]*\)/, "", o)
       n = split(o, it, ",")
       for (k = 1; k <= n; k++) {
         f = it[k]; sub(/^[ \t]+/, "", f); sub(/[ \t].*$/, "", f)
@@ -1190,8 +1191,8 @@ if [ "$tier" != haiku ]; then
       oroot=$dir; case $rundir in */.team/runs/*) oroot=${rundir%/.team/runs/*} ;; esac
       if [ "$rundir" != - ] && [ -f "$rundir/tasks.md" ]; then
         while IFS= read -r f; do
-          g=${f%/}; { [ "$g" != "$f" ] || [ -d "$oroot/$g" ]; } && g="$g/**"
-          for p in "$oroot" "$(cd "$oroot" && pwd -P)"; do _allow_edit "$p/$g"; done
+          g=${f%/} gs=("$g/**"); [ "$g" = "$f" ] && [ ! -d "$oroot/$g" ] && gs+=("$g")
+          for p in "$oroot" "$(cd "$oroot" && pwd -P)"; do for h in "${gs[@]}"; do _allow_edit "$p/$h"; done; done
         done < <(_owned_paths "$rundir/tasks.md" "$title")
       fi ;;
   esac
