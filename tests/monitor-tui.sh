@@ -274,6 +274,11 @@ printf '[[tool.uv.index]]\nurl = "https://proj.example/simple"\ndefault = true\n
 : > "$W/uv.log"; PICK_CWD="$W/cwd/sub" pick_run STUB_UV_OFFLINE_RC=0 PIP_INDEX_URL=https://pip.example/simple >/dev/null
 grep -q 'UV_DEFAULT_INDEX=https://pip.example/simple' "$W/uv.log" && pass "T9c: a project pyproject [[tool.uv.index]] (ignored by uv run --script) does not stop the bridge" || fail "T9c" "$(cat "$W/uv.log")"
 rm -f "$W/cwd/pyproject.toml"
+# Same for a cwd uv.toml pointing at a dead index (127.0.0.1:9): uv never reads it for --script.
+printf '[[index]]\nurl = "http://127.0.0.1:9/simple"\ndefault = true\n' > "$W/cwd/uv.toml"
+: > "$W/uv.log"; PICK_CWD="$W/cwd" pick_run STUB_UV_OFFLINE_RC=0 PIP_INDEX_URL=https://pip.example/simple >/dev/null
+grep -q 'UV_DEFAULT_INDEX=https://pip.example/simple' "$W/uv.log" && pass "T9d: a cwd uv.toml (ignored by uv run --script) does not stop the bridge" || fail "T9d" "$(cat "$W/uv.log")"
+rm -f "$W/cwd/uv.toml"
 # T10: parse the PEP 723 block (the spec's reference regex) as TOML; textual must carry one == / === specifier.
 t10=$(python3 -I - "$TUI" <<'PY' 2>&1
 import re, sys
