@@ -118,7 +118,7 @@
 # (ANTHROPIC_MODEL, else "model" in managed-settings, else ~/.claude/settings.json), so a haiku-tier
 # default gets the same treatment. Every other tier uses TEAM_PERMISSION_MODE (default auto) plus the
 # _team_allow allowlist defined below (local read/build/test/git work and Chrome DevTools MCP; Edit
-# scoped to the worktree and run-dir files on a build run). Every teammate gets _team_deny (git commit
+# scoped to the run-dir files plus the worktree on a build run, else the tasks.md owns: paths). Every teammate gets _team_deny (git commit
 # hook skipping) as --disallowedTools.
 # Spawned tabs/panes are recorded in $TEAM_REG_DIR/team-<team>.tabs (default: the private dir
 # ${TMPDIR:-/tmp}/team-<uid>, /tmp when TMPDIR is relative; either dir is created 0700 and refused unless
@@ -136,8 +136,8 @@ set -euo pipefail
 # any npm script) is left off, as are pushes, gh writes, installs, deploys and rm: those go through
 # the TL (or the lead). Under auto mode that is a convention, not a block: an unlisted command can
 # still run if auto mode allows it.
-# Edit (which also covers Write and NotebookEdit) is added at spawn: on a build run it is scoped to
-# the worktree and the teammate's run-dir files, otherwise it is bare Edit,Write.
+# Edit (which also covers Write and NotebookEdit) is added at spawn, scoped to the teammate's run-dir
+# files plus its worktree on a build run, otherwise the paths its own tasks.md lines list under owns:.
 _team_allow="Read,Glob,Grep,Agent,SendMessage,ListAgents"
 _team_allow+=",Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git add:*)"
 _team_allow+=",Bash(git commit:*)"
@@ -409,6 +409,27 @@ _tasks_state() {
       if (substr(l, 4, 1) == " ") { if (!open) open=w[1] } else done=1
     }
     END { if (open) print "open " open; else if (legacy || done) print "done"; else print "none" }' "$1" 2>/dev/null || echo none
+}
+# Paths one teammate owns per its tasks.md lines ("... — owns: a, b (note) — needs: ..."), one per
+# line, root-relative as written. Only lines naming this title (not `any`), first word of each
+# comma item; `read-only`, `-`, absolute paths, `..` and characters a permission rule could not
+# hold safely are dropped (fail closed: a dropped path just is not pre-approved).
+_owned_paths() {
+  awk -v t="$2" '
+    { l=$0; sub(/^[ \t]+/, "", l) }
+    l ~ /^- \[[ xX]\] T[0-9]+ / {
+      split(substr(l, 7), w, " "); if (w[2] != t":") next
+      i = index(l, " owns: "); if (!i) next
+      o = substr(l, i + 7); j = index(o, " — "); if (j) o = substr(o, 1, j - 1)
+      gsub(/\([^)]*\)/, "", o)
+      n = split(o, it, ",")
+      for (k = 1; k <= n; k++) {
+        f = it[k]; sub(/^[ \t]+/, "", f); sub(/[ \t].*$/, "", f); gsub(/^[`"\047]+|[`"\047]+$/, "", f)
+        if (f == "" || f == "-" || f == "read-only" || f ~ /^\// || f ~ /(^|\/)\.\.(\/|$)/) continue
+        if (f !~ /^[A-Za-z0-9._@+-][A-Za-z0-9._\/@+-]*$/) continue
+        print f
+      }
+    }' "$1" 2>/dev/null || true
 }
 # Project root of a row (col 7 run dir, col 8 root), as a physical path, or nothing when unknown.
 # Rows older than rev4 have no root: derive it from a run dir under <root>/.team/runs/.
@@ -1154,25 +1175,32 @@ else
   cmd="cd $(printf %q "$dir") && $envs claude --session-id $sid --name $(printf %q "$title") --permission-mode $(printf %q "$pmode")"
 fi
 if [ "$tier" != haiku ]; then
-  # A build run (worktree, also when resumed) edits only its worktree and its run-dir files. Edit rules
-  # are checked against both the path asked for and the file it resolves to, so each path is listed
-  # as given, physical, and via the lead's cwd (e.g. ~/Projects -> ~/Documents/Projects). `//` = absolute.
+  # Edit (which also covers Write) is never bare: a build run (worktree, also when resumed) edits its
+  # worktree, any other run the paths its own tasks.md lines own, and both their run-dir files. Edit
+  # rules are checked against both the path asked for and the file it resolves to, so each path is
+  # listed as given, physical, and via the lead's cwd (e.g. ~/Projects -> ~/Documents/Projects).
+  # `//` = absolute.
+  _allow_edit() { case ",$allow," in *",Edit(/$1),"*) ;; *) allow+=",Edit(/$1)" ;; esac; }
   case $dir in
     */.team/worktrees/*)
       wtp=$(cd "$dir" && pwd -P) wtl="$PWD/.team/worktrees/${dir##*/}"
       [ "$(cd "$wtl" 2>/dev/null && pwd -P)" = "$wtp" ] || wtl=$dir
-      for p in "$dir" "$wtp" "$wtl"; do
-        case ",$allow," in *",Edit(/$p/**),"*) ;; *) allow+=",Edit(/$p/**)" ;; esac
-      done
-      if [ "$rundir" != - ]; then
-        for p in "$rundir" "$(cd "$rundir" && pwd -P)"; do
-          for f in "reports/$role.md" tasks.md "status/$role.txt"; do
-            case ",$allow," in *",Edit(/$p/$f),"*) ;; *) allow+=",Edit(/$p/$f)" ;; esac
-          done
-        done
+      for p in "$dir" "$wtp" "$wtl"; do _allow_edit "$p/**"; done ;;
+    *)
+      # Owned paths are root-relative; the run dir sits at <root>/.team/runs/<run>.
+      oroot=$dir; case $rundir in */.team/runs/*) oroot=${rundir%/.team/runs/*} ;; esac
+      if [ "$rundir" != - ] && [ -f "$rundir/tasks.md" ]; then
+        while IFS= read -r f; do
+          g=${f%/} gs=("$g/**"); [ "$g" = "$f" ] && [ ! -d "$oroot/$g" ] && gs+=("$g")
+          for p in "$oroot" "$(cd "$oroot" && pwd -P)"; do for h in "${gs[@]}"; do _allow_edit "$p/$h"; done; done
+        done < <(_owned_paths "$rundir/tasks.md" "$title")
       fi ;;
-    *) allow+=",Edit,Write" ;;
   esac
+  if [ "$rundir" != - ]; then
+    for p in "$rundir" "$(cd "$rundir" && pwd -P)"; do
+      for f in "reports/$role.md" tasks.md "status/$role.txt"; do _allow_edit "$p/$f"; done
+    done
+  fi
 fi
 cmd+=$plugarg
 # One comma-joined value: the flag is variadic and would otherwise swallow the prompt.

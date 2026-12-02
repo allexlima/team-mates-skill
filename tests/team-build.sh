@@ -1111,7 +1111,7 @@ _allow_of() {  # the --allowedTools value in the last logged spawn command, shel
   _reset_logs
   (cd "$R" && bash "$TEAM_SH" spawn "$TM" s "$pf" sonnet) >/dev/null 2>&1 || true
   a=$(_allow_of); miss=
-  for e in Read Glob Grep Edit Write Agent SendMessage ListAgents 'Bash(git status:*)' 'Bash(git diff:*)' \
+  for e in Read Glob Grep Agent SendMessage ListAgents 'Bash(git status:*)' 'Bash(git diff:*)' \
       'Bash(git log:*)' 'Bash(git add:*)' 'Bash(git commit:*)' \
       'Bash(bash ~/.claude/skills/team/scripts/team.sh facts-lint:*)' 'mcp__plugin_chrome-devtools-mcp_chrome-devtools__*'; do
     case ",$a," in *",$e,"*) ;; *) miss+=" $e" ;; esac
@@ -1130,6 +1130,41 @@ _allow_of() {  # the --allowedTools value in the last logged spawn command, shel
   rm -f "$TEAM_REG_DIR/team-$TM.tabs"
   [ "$a" = "$want" ] && pass "perm-2: haiku-tier allowlist is unchanged" \
     || fail "perm-2: haiku allowlist" "got=$a want=$want"
+}
+
+# perm-6: outside a build run, a non-haiku teammate's Edit is scoped to its run-dir files plus the
+# paths its own tasks.md lines list under `owns:` (root-relative; a dir gets /**, a path not yet on disk
+# gets both; a (note) may hold commas). Another teammate's
+# files, `read-only`, absolute paths, `..` and odd characters are left out; no bare Edit/Write.
+{
+  R="$W/perm6"; _mkgit "$R"; RUNP="$R/.team/runs/x-perm6"; _mkrun "$RUNP"; mkdir -p "$R/docs"
+  TM="permo$$"; pf="$RUNP/prompts/o.md"; printf 'prompt\n' > "$pf"
+  cat > "$RUNP/tasks.md" <<EOF
+$TM-o — model: sonnet — spec: new
+- [ ] T1 $TM-o: a — owns: src/a.py, docs (+ its index) — needs: -
+- [ ] T2 $TM-other: b — owns: src/b.py — needs: -
+- [x] T3 $TM-o: c — owns: read-only — needs: T1
+- [ ] T4 $TM-o: d — owns: ../esc.txt, /etc/passwd, x),Bash(rm:*) — needs: -
+- [ ] T5 any: e — owns: src/any.py — needs: -
+- [ ] T6 $TM-o: f — owns: src/f.py (see, zqnote here), gen, \`src/tick.py\` — needs: -
+EOF
+  _reset_logs
+  (cd "$R" && bash "$TEAM_SH" spawn "$TM" o "$pf" sonnet) >/dev/null 2>&1 || true
+  a=$(_allow_of); miss='' bad=''
+  for p in "$R" "$(cd "$R" && pwd -P)"; do
+    for e in "Edit(/$p/src/a.py)" "Edit(/$p/docs/**)" "Edit(/$p/src/f.py)" "Edit(/$p/gen)" "Edit(/$p/gen/**)" "Edit(/$p/src/tick.py)"; do case ",$a," in *",$e,"*) ;; *) miss+=" $e" ;; esac; done
+  done
+  for p in "$RUNP" "$(cd "$RUNP" && pwd -P)"; do
+    for e in "Edit(/$p/reports/o.md)" "Edit(/$p/tasks.md)" "Edit(/$p/status/o.txt)"; do
+      case ",$a," in *",$e,"*) ;; *) miss+=" $e" ;; esac
+    done
+  done
+  case ",$a," in *,Edit,*|*,Write,*) bad+=" bare-Edit/Write" ;; esac
+  for e in b.py any.py esc.txt passwd read-only 'rm:' 'index' zqnote; do case $a in *"$e"*) bad+=" $e" ;; esac; done
+  rm -f "$TEAM_REG_DIR/team-$TM.tabs"
+  [ -n "$a" ] && [ -z "$miss" ] && [ -z "$bad" ] \
+    && pass "perm-6: non-build Edit scoped to run files + own owns: paths" \
+    || fail "perm-6: non-build scoped Edit" "missing:$miss bad:$bad allow=$a"
 }
 
 # perm-3: on a build run (--worktree) Edit is scoped to the worktree and the teammate's run-dir files
