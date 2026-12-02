@@ -306,7 +306,7 @@ if [ -d "$SK/scripts" ]; then
   o=$(cd "$G" && PATH="$W/xbin:$PATH" TEAM_MONITOR_UI=auto tmo 8 python3 -c '
 import pty, sys
 pty.spawn(["bash", sys.argv[1], "status", "--watch", "j1"])' "$SK/scripts/team.sh" 2>&1 | tr -d '\r')
-  case $o in *"monitor: TUI unavailable (the TUI stopped with exit code 3); using text monitor. Fix:"*) pass "T11: a crashing TUI -> one line naming the exit code" ;; *) fail "T11" "$(printf '%s' "$o" | head -c 300)" ;; esac
+  case $o in *"monitor: TUI unavailable (the TUI stopped with exit code 3); using text monitor. Fix: run it by hand to see the error: "*"monitor_tui.py --team j1. See"*) pass "T11: a crashing TUI -> one line naming the exit code" ;; *) fail "T11" "$(printf '%s' "$o" | head -c 300)" ;; esac
   o=$(cd "$G" && PATH="$W/xbin:$PATH" TEAM_MONITOR_UI=classic tmo 6 python3 -c '
 import pty, sys
 pty.spawn(["bash", sys.argv[1], "status", "--watch", "j1"])' "$SK/scripts/team.sh" 2>&1 | tr -d '\r')

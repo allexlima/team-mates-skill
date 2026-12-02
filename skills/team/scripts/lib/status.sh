@@ -1270,7 +1270,7 @@ sub_status() {
     case $trc in
       0|5) return 0 ;;
       4) _st_close_self; return 0 ;;
-      *) _ST_WHY="the TUI stopped with exit code $trc"; _ST_FIX='run it by hand to see the error: team.sh status --watch <team>' ;;
+      *) _ST_WHY="the TUI stopped with exit code $trc"; _ST_FIX="run it by hand to see the error: ${_ST_TUI[*]} --team $team" ;;
     esac
   fi
   # The user did not choose classic: say why this is the text monitor, and how to fix it.
