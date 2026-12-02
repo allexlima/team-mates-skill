@@ -2,11 +2,13 @@
 # lib/mux.sh — terminal multiplexer backend for team.sh: cmux (default, recommended) or tmux
 # (fallback when the lead is not in cmux). Sourced by team.sh before lib/status.sh; functions only.
 #
-# A registry row's col 1 names its backend (cmux|tmux) and col 2 its ref (surface:N | %N), so one
-# registry can hold both and every per-row action uses the row's own backend.
+# A registry row's col 1 names its backend (cmux|tmux) and col 2 its ref (surface:N | %N, or
+# %N@<socket> for a pane on a non-default tmux server), so one registry can hold both and every
+# per-row action uses the row's own backend.
 #   _mux                       -> cmux | tmux | none for NEW panes: TEAM_MUX, else cmux inside a
 #                                 cmux pane, else tmux inside a tmux session
-#   _tmux ARGS...              -> tmux, on the private socket TEAM_TMUX_SOCKET when set (tests)
+#   _tmux ARGS...              -> tmux; a %N@<socket> arg selects that server (-S), else the
+#                                 private socket TEAM_TMUX_SOCKET when set (tests)
 #   _mux_need [ws]             -> exit 3 unless a backend is usable; ws: new panes can open here
 #   _mux_open <right|down|tab|dash> <anchor|-> <cmd> <title>  -> prints the new ref; anchor - = the lead
 #   _mux_close <backend> <ref> -> 0 closed or already gone; else prints the error, returns 1
