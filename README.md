@@ -101,7 +101,7 @@ What the skill runs, fetches and writes, so you can judge it. The [skills.sh aud
 - **What it runs.** Shell commands for cmux or tmux, `git`, and `claude`. On cmux, each teammate pane starts from a generated launcher file: created with `mktemp` (mode 0600) in a private per-user registry directory (0700), and it deletes itself on start.
 - **What it downloads.** Only the monitor can. If `python3` has no Textual and `uv` is installed, `uv run --script` fetches `textual==8.2.8` from your package index (PyPI unless you configured another) on the first monitor open. The version is pinned exactly; Textual's own dependencies are not hash-pinned. To avoid any download: `pip install textual`, or set `TEAM_MONITOR_UI=classic` for the text monitor. Nothing else is fetched.
 - **Untrusted text.** The lead reads teammate reports and tool output, so a poisoned file or web page could try to steer a teammate (indirect prompt injection). Mitigation: `facts-lint` blocks secrets and PII before anything reaches `.team/facts.md`. It does not stop a teammate from being misled, so review `synthesis.md` and any PR before you act on them.
-- **What it writes.** `.team/`, a pointer note in `CLAUDE.local.md`, and `.gitignore` entries for both; on build runs, one git worktree and branch per teammate. PRs are opened only on build runs you approved, and nothing is pushed otherwise.
+- **What it writes.** `.team/`, a pointer note in `CLAUDE.local.md`, and `.gitignore` entries for both (git repos only); outside the project, saved roles in `~/.claude/team/roles` (or `TEAM_ROLES_DIR`); on build runs, one git worktree and branch per teammate. PRs are opened only on build runs you approved, and nothing is pushed otherwise.
 
 ## Contributing
 
