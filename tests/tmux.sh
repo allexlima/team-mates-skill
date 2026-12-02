@@ -64,7 +64,7 @@ printf '#!/usr/bin/env bash\nexit 0\n' > "$W/bin/claude"; chmod +x "$W/bin/claud
 ORIG_PATH=$PATH
 export PATH="$W/bin:$PATH" TMUX_LOG CMUX_LOG
 unset TEAM_MEMBER CMUX_WORKSPACE_ID CMUX_SURFACE_ID
-TMUX="${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/default,1,0"; export TMUX TMUX_PANE=%0 TEAM_MUX=tmux
+TMUX="$(cd -P "${TMUX_TMPDIR:-/tmp}" && pwd)/tmux-$(id -u)/default,1,0"; export TMUX TMUX_PANE=%0 TEAM_MUX=tmux
 
 mkdir -p "$W/home/.claude/team/roles"
 cat > "$W/home/.claude/settings.json" <<'JSON'

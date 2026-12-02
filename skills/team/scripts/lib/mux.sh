@@ -77,7 +77,7 @@ _mux_open() {
       # A path with whitespace would break the registry's columns, so it is left off.
       if [ -z "${TEAM_TMUX_SOCKET:-}" ] && [ -n "${TMUX:-}" ]; then
         local sock=${TMUX%%,*}
-        case $sock in /*[[:space:]]*|"${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/default") ;; /*) out=$out@$sock ;; esac
+        case $sock in /*[[:space:]]*|"$(cd -P "${TMUX_TMPDIR:-/tmp}" 2>/dev/null && pwd)/tmux-$(id -u)/default") ;; /*) out=$out@$sock ;; esac
       fi
       echo "$out" ;;
     *)
