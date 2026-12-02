@@ -22,7 +22,8 @@
 #                            Rows of other projects are never shown or touched; live rows with no root (legacy) are only counted, never named or closed.
 #                            exit 1 if one could not be closed
 #   team.sh gate-init     -> sets up the no-mistakes gate for this repo (needs an "origin" remote)
-#   team.sh clean <team>  -> removes the team's worktrees that have no uncommitted changes (branches kept),
+#   team.sh clean <team>  -> removes the team's worktrees that have no uncommitted changes (branches kept; a
+#                            worktree belongs to the team spawn recorded in its git admin dir, which survives close),
 #                            and its finished teammates' scratch dirs, system prompts and unrun launchers in the registry dir
 #   team.sh finish <team> <role> -> after the lead received a teammate's report: mark its row finished (session id
 #                                  and cwd kept), then close its pane. exit 2 refused, nothing changed: the report did
@@ -658,14 +659,18 @@ fi
 if [ "$sub" = clean ]; then
   team=${1:?team}
   root=$(_root); reg=$(_reg "$team")
-  # Team slugs prefix each other (foo, foo-bar). With the team's registry, only its own titles count;
-  # after `close` removed it, any worktree another registered team lists is skipped.
+  # Team slugs prefix each other (foo, foo-bar). spawn records the owning team in each worktree's git
+  # admin dir, which survives `close`: when it is there, it alone decides. Worktrees spawned before it
+  # fall back to the registries: with the team's own, only its titles count; after `close` removed it,
+  # any worktree another registered team lists is skipped.
   if [ -f "$reg" ]; then mine=$(awk '{print $4}' "$reg"); others=
   else mine=; others=$(find "$(_reg_dir)" -maxdepth 1 -name 'team-*.tabs' -exec awk '{print $4}' {} + 2>/dev/null); fi
   for wt in "$root"/.team/worktrees/"$team"-*; do
     [ -d "$wt" ] || continue
     t=${wt##*/}
-    if [ -f "$reg" ]; then grep -qxF -- "$t" <<<"$mine" || continue
+    owner=$(cat "$(git -C "$wt" rev-parse --absolute-git-dir 2>/dev/null)/team-owner" 2>/dev/null || true)
+    if [ -n "$owner" ]; then [ "$owner" = "$team" ] || { echo "kept $wt (team $owner's)"; continue; }
+    elif [ -f "$reg" ]; then grep -qxF -- "$t" <<<"$mine" || continue
     elif grep -qxF -- "$t" <<<"$others"; then echo "kept $wt (another team's)"; continue; fi
     if git -C "$root" worktree remove "$wt" 2>/dev/null; then echo "removed $wt"
     else echo "kept $wt (uncommitted changes)"; fi
@@ -1103,6 +1108,11 @@ elif [ -n "$worktree" ]; then
       git -C "$root" worktree add -q -b "$branch" "$dir" HEAD
     fi
   fi
+  # Ownership that outlives `close`: `clean` reads it to tell foo's worktrees from foo-bar's. It sits in
+  # the worktree's git admin dir (.git/worktrees/<name>/), outside the checkout and the teammate's
+  # fence, and goes when the worktree is removed. A marker another team wrote is never overwritten.
+  own="$(git -C "$dir" rev-parse --absolute-git-dir)/team-owner"
+  [ -s "$own" ] || printf '%s\n' "$team" > "$own"
   echo "worktree $dir (branch $branch)"
   # Build-run teammates gate their branch with `no-mistakes axi run`, which needs the gate remote.
   if command -v no-mistakes >/dev/null 2>&1 && ! git -C "$root" remote get-url no-mistakes >/dev/null 2>&1; then
