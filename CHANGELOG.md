@@ -6,6 +6,8 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-02
+
 ### Changed
 
 - The monitor looks for Textual in a fixed order: importable by `python3`, then
@@ -197,7 +199,8 @@ then this release's fixes and the new contributor flow.
 - Tool-list flags are passed as `--flag=value`, so a variadic flag can no
   longer swallow the prompt.
 
-[Unreleased]: https://github.com/allexlima/team-mates-skill/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/allexlima/team-mates-skill/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/allexlima/team-mates-skill/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/allexlima/team-mates-skill/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/allexlima/team-mates-skill/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/allexlima/team-mates-skill/releases/tag/v0.1.1
