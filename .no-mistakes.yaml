@@ -1,0 +1,15 @@
+# The no-mistakes gate runs this as its test step. It mirrors the gate set in CLAUDE.md
+# (minus facts-lint, which reads the git-ignored .team/facts.md and is local-only).
+# ci.yml stays the source for CI: `no-mistakes ci-workflow` emits one ubuntu-only job named
+# "build-test", which would break the required checks "gate (macos-latest)" / "gate (ubuntu-latest)".
+# Change this list and ci.yml together.
+commands:
+  test: |
+    set -e
+    unset TEAM_MEMBER
+    bash -n skills/team/scripts/team.sh skills/team/scripts/lib/*.sh
+    shellcheck -S warning skills/team/scripts/team.sh skills/team/scripts/lib/*.sh skills/team/plugin/hooks/*.sh tests/*.sh
+    bash skills/team/scripts/team.sh doccheck
+    for t in roles team-build team-cli status-render monitor-tui team-finish tmux prompt plugin-events; do
+      bash "tests/$t.sh"
+    done
