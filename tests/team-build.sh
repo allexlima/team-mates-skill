@@ -1502,6 +1502,130 @@ else
   echo "SKIP  cg-6: codegraph not installed"
 fi
 
+# -- T2: clean deletes a merged team branch (local + no-mistakes + origin) --
+# gh stub: GH_PR_STATE=OPEN|MERGED|CLOSED|none, GH_PR_BASE (default dev). With -q/--jq it prints "<state> <base>".
+mkdir -p "$W/ghbin"
+cat > "$W/ghbin/gh" <<'SH'
+#!/usr/bin/env bash
+[ "${1:-}" = auth ] && exit 0
+if [ "${1:-}" = pr ] && [ "${2:-}" = view ]; then
+  [ "${GH_PR_STATE:-none}" = none ] && { echo "no pull requests found for branch" >&2; exit 1; }
+  for a; do
+    case $a in -q|--jq) echo "$GH_PR_STATE ${GH_PR_BASE:-dev}"; exit 0 ;; esac
+  done
+  printf '{"state":"%s","baseRefName":"%s"}\n' "$GH_PR_STATE" "${GH_PR_BASE:-dev}"
+  exit 0
+fi
+exit 1
+SH
+chmod +x "$W/ghbin/gh"
+# A PATH with no gh: dirs holding gh are shadowed by symlinks to everything but gh (git may live beside it).
+_nogh_path() {
+  local d n=0 out="" s f
+  while IFS= read -r d; do
+    [ -n "$d" ] || continue
+    if [ -x "$d/gh" ]; then
+      n=$((n+1)); s="$W/nogh$n"; mkdir -p "$s"
+      for f in "$d"/*; do [ "${f##*/}" = gh ] || ln -sf "$f" "$s/${f##*/}" 2>/dev/null || true; done
+      d=$s
+    fi
+    out+="$d:"
+  done < <(echo "$PATH" | tr ':' '\n')
+  echo "${out%:}"
+}
+NOGH_PATH=$(_nogh_path)
+# _br_setup <case> [branch]: repo $R with origin + no-mistakes bare remotes, a teammate worktree $wt on
+# $BR with one committed file, and a registry-less team $TM. main stays checked out in $R.
+_br_setup() {
+  R="$W/$1"; _mkgit "$R"; pf="$R/p.md"; printf 'prompt\n' > "$pf"; TM="$1$$"
+  _git -C "$R" branch -M main
+  _git -C "$R" branch dev; [ "${2:-}" = master ] && _git -C "$R" branch master
+  git init -q --bare "$W/$1-origin.git"; git init -q --bare "$W/$1-nm.git"
+  _git -C "$R" remote add origin "$W/$1-origin.git"; _git -C "$R" remote add no-mistakes "$W/$1-nm.git"
+  _git -C "$R" push -q origin main dev; _git -C "$R" fetch -q origin
+  _git -C "$R" remote set-head origin main >/dev/null
+  BR=${2:-team/$TM-r}; wt="$R/.team/worktrees/$TM-r"
+  (cd "$R" && bash "$TEAM_SH" spawn --worktree ${2:+--branch "$2"} "$TM" r "$pf" sonnet) >/dev/null 2>&1 || true
+  rm -f "$TEAM_REG_DIR/team-$TM.tabs"
+  printf 'x\n' > "$wt/f.txt"; _git -C "$wt" add f.txt; _git -C "$wt" commit -q -m "feat: f"
+}
+# _br_merge: merge $BR into dev locally (main checkout stays on main), push branch + dev to the remotes.
+_br_merge() {
+  _git -C "$R" checkout -q dev; _git -C "$R" merge -q --no-ff -m "merge $BR" "$BR"; _git -C "$R" checkout -q main
+  _git -C "$R" push -q origin dev
+}
+_br_push() { _git -C "$R" push -q origin "$BR"; _git -C "$R" push -q no-mistakes "$BR"; }
+_br_has() { git -C "$1" rev-parse -q --verify "refs/heads/$BR" >/dev/null; }
+
+# br-1: merged PR (base dev): worktree, local branch and both remote branches go.
+{
+  _br_setup br1; _br_merge; _br_push
+  out=$(cd "$R" && PATH="$W/ghbin:$PATH" GH_PR_STATE=MERGED GH_PR_BASE=dev bash "$TEAM_SH" clean "$TM" 2>&1) || true
+  [ ! -e "$wt" ] && ! _br_has "$R" && ! _br_has "$W/br1-nm.git" && ! _br_has "$W/br1-origin.git" \
+    && [[ $out == *"$BR"* ]] \
+    && pass "br-1: clean deletes a merged branch locally, on no-mistakes and on origin" \
+    || fail "br-1: merged branch deleted" "wt=$([ -e "$wt" ] && echo kept) local=$(_br_has "$R" && echo kept) nm=$(_br_has "$W/br1-nm.git" && echo kept) origin=$(_br_has "$W/br1-origin.git" && echo kept) out=$out"
+  rm -rf "$TEAM_REG_DIR/team-$TM"*
+}
+# br-2: OPEN PR: the clean worktree goes, the branch stays everywhere.
+{
+  _br_setup br2; _br_merge; _br_push
+  out=$(cd "$R" && PATH="$W/ghbin:$PATH" GH_PR_STATE=OPEN bash "$TEAM_SH" clean "$TM" 2>&1) || true
+  [ ! -e "$wt" ] && _br_has "$R" && _br_has "$W/br2-nm.git" && _br_has "$W/br2-origin.git" \
+    && pass "br-2: clean keeps the branch of an OPEN PR" \
+    || fail "br-2: open PR branch kept" "wt=$([ -e "$wt" ] && echo kept) local=$(_br_has "$R" && echo kept) nm=$(_br_has "$W/br2-nm.git" && echo kept) origin=$(_br_has "$W/br2-origin.git" && echo kept) out=$out"
+  rm -rf "$TEAM_REG_DIR/team-$TM"*
+}
+# br-3: no gh, branch merged into origin/HEAD's branch (main): git cherry fallback deletes it.
+{
+  _br_setup br3; _git -C "$R" merge -q --no-ff -m "merge $BR" "$BR"; _git -C "$R" push -q origin main; _br_push
+  out=$(cd "$R" && PATH="$NOGH_PATH" bash "$TEAM_SH" clean "$TM" 2>&1) || true
+  [ ! -e "$wt" ] && ! _br_has "$R" && ! _br_has "$W/br3-nm.git" && ! _br_has "$W/br3-origin.git" \
+    && pass "br-3: without gh, a branch merged into the default branch is deleted" \
+    || fail "br-3: no-gh merged branch deleted" "wt=$([ -e "$wt" ] && echo kept) local=$(_br_has "$R" && echo kept) nm=$(_br_has "$W/br3-nm.git" && echo kept) origin=$(_br_has "$W/br3-origin.git" && echo kept) out=$out"
+  rm -rf "$TEAM_REG_DIR/team-$TM"*
+}
+# br-4: no gh, unmerged commit: kept everywhere.
+{
+  _br_setup br4; _br_push
+  out=$(cd "$R" && PATH="$NOGH_PATH" bash "$TEAM_SH" clean "$TM" 2>&1) || true
+  [ ! -e "$wt" ] && _br_has "$R" && _br_has "$W/br4-nm.git" && _br_has "$W/br4-origin.git" \
+    && pass "br-4: without gh, an unmerged branch is kept" \
+    || fail "br-4: no-gh unmerged branch kept" "wt=$([ -e "$wt" ] && echo kept) local=$(_br_has "$R" && echo kept) nm=$(_br_has "$W/br4-nm.git" && echo kept) origin=$(_br_has "$W/br4-origin.git" && echo kept) out=$out"
+  rm -rf "$TEAM_REG_DIR/team-$TM"*
+}
+# br-5: gh says MERGED but the branch has a commit dev lacks: kept.
+{
+  _br_setup br5; _br_merge
+  printf 'y\n' > "$wt/g.txt"; _git -C "$wt" add g.txt; _git -C "$wt" commit -q -m "feat: extra"; _br_push
+  out=$(cd "$R" && PATH="$W/ghbin:$PATH" GH_PR_STATE=MERGED GH_PR_BASE=dev bash "$TEAM_SH" clean "$TM" 2>&1) || true
+  [ ! -e "$wt" ] && _br_has "$R" && _br_has "$W/br5-nm.git" && _br_has "$W/br5-origin.git" \
+    && pass "br-5: clean keeps a MERGED branch that has commits outside the integration branch" \
+    || fail "br-5: extra commit keeps branch" "wt=$([ -e "$wt" ] && echo kept) local=$(_br_has "$R" && echo kept) nm=$(_br_has "$W/br5-nm.git" && echo kept) origin=$(_br_has "$W/br5-origin.git" && echo kept) out=$out"
+  rm -rf "$TEAM_REG_DIR/team-$TM"*
+}
+# br-6: protected name: a fully merged, MERGED-per-gh branch named master is kept.
+{
+  _br_setup br6 master; _br_merge; _br_push
+  out=$(cd "$R" && PATH="$W/ghbin:$PATH" GH_PR_STATE=MERGED GH_PR_BASE=dev bash "$TEAM_SH" clean "$TM" 2>&1) || true
+  [ ! -e "$wt" ] && _br_has "$R" && _br_has "$W/br6-nm.git" && _br_has "$W/br6-origin.git" \
+    && pass "br-6: clean never deletes a protected branch name (master)" \
+    || fail "br-6: master protected" "wt=$([ -e "$wt" ] && echo kept) local=$(_br_has "$R" && echo kept) nm=$(_br_has "$W/br6-nm.git" && echo kept) origin=$(_br_has "$W/br6-origin.git" && echo kept) out=$out"
+  rm -rf "$TEAM_REG_DIR/team-$TM"*
+}
+
+# br-7: a squash-merged PR (new commit on dev, same content): deleted like a merged one.
+{
+  _br_setup br7
+  _git -C "$R" checkout -q dev; _git -C "$R" merge -q --squash "$BR"; _git -C "$R" commit -q -m "feat: f (#1)"
+  _git -C "$R" checkout -q main; _git -C "$R" push -q origin dev; _br_push
+  out=$(cd "$R" && PATH="$W/ghbin:$PATH" GH_PR_STATE=MERGED GH_PR_BASE=dev bash "$TEAM_SH" clean "$TM" 2>&1) || true
+  [ ! -e "$wt" ] && ! _br_has "$R" && ! _br_has "$W/br7-nm.git" && ! _br_has "$W/br7-origin.git" \
+    && pass "br-7: clean deletes a squash-merged branch" \
+    || fail "br-7: squash-merged branch deleted" "local=$(_br_has "$R" && echo kept) nm=$(_br_has "$W/br7-nm.git" && echo kept) origin=$(_br_has "$W/br7-origin.git" && echo kept) out=$out"
+  rm -rf "$TEAM_REG_DIR/team-$TM"*
+}
+
 # ══════════════════════════════════════════════════════════════════
 # Summary
 # ══════════════════════════════════════════════════════════════════
