@@ -1438,12 +1438,16 @@ _disallow_of() {
   _reset_logs; : > "$CODEGRAPH_LOG"
   (cd "$R" && bash "$TEAM_SH" spawn "$TM" x "$pf" sonnet) >/dev/null 2>&1 || true
   rm -f "$TEAM_REG_DIR/team-$TM.tabs"; first=$(cat "$CODEGRAPH_LOG")
-  mkdir "$R/.codegraph"; _reset_logs; : > "$CODEGRAPH_LOG"
+  mkdir "$R/.codegraph"; : > "$R/.codegraph/codegraph.db"; _reset_logs; : > "$CODEGRAPH_LOG"
   (cd "$R" && bash "$TEAM_SH" spawn "$TM" x "$pf" sonnet) >/dev/null 2>&1 || true
   rm -f "$TEAM_REG_DIR/team-$TM.tabs"; second=$(cat "$CODEGRAPH_LOG")
+  mkdir -p "$R/sub"; _reset_logs; : > "$CODEGRAPH_LOG"
+  (cd "$R/sub" && bash "$TEAM_SH" spawn "$TM" x "$pf" sonnet) >/dev/null 2>&1 || true
+  rm -f "$TEAM_REG_DIR/team-$TM.tabs"; third=$(cat "$CODEGRAPH_LOG")
   [ "$first" = "0 init -y --local-only $R" ] && [ "$second" = "0 sync -q $R" ] \
-    && pass "cg-2: plain spawn inits a missing index and syncs an existing one" \
-    || fail "cg-2: plain spawn index" "first=$first second=$second"
+    && [ "$third" = "0 sync -q $R/sub" ] && [ ! -e "$R/sub/.codegraph" ] \
+    && pass "cg-2: plain spawn inits a missing index and syncs an existing one, also from a subdir" \
+    || fail "cg-2: plain spawn index" "first=$first second=$second third=$third"
 }
 # cg-3: a failing codegraph costs one warning line; the teammate still starts.
 {
@@ -1455,13 +1459,13 @@ _disallow_of() {
     && pass "cg-3: a codegraph failure warns once and spawn goes on" \
     || fail "cg-3: codegraph failure" "rc=$rc out=${out:0:300}"
 }
-# cg-4: a hanging codegraph is waited on for TEAM_CODEGRAPH_TIMEOUT seconds at most.
+# cg-4: a hanging codegraph is waited on for 10 s at most.
 {
   R="$W/cg4"; _mkgit "$R"; pf="$R/p.md"; printf 'prompt\n' > "$pf"; TM="cgd$$"
   _reset_logs; : > "$CODEGRAPH_LOG"; t0=$(date +%s)
-  out=$(cd "$R" && CODEGRAPH_SLEEP=7 TEAM_CODEGRAPH_TIMEOUT=1 bash "$TEAM_SH" spawn "$TM" x "$pf" sonnet 2>&1) && rc=0 || rc=$?
+  out=$(cd "$R" && CODEGRAPH_SLEEP=15 bash "$TEAM_SH" spawn "$TM" x "$pf" sonnet 2>&1) && rc=0 || rc=$?
   el=$(( $(date +%s) - t0 )); rm -f "$TEAM_REG_DIR/team-$TM.tabs"
-  [ "$rc" = 0 ] && [ "$el" -lt 6 ] && [ "$(grep -c codegraph <<<"$out")" = 1 ] && grep -q '^new-split' "$CMUX_LOG" \
+  [ "$rc" = 0 ] && [ "$el" -lt 14 ] && [ "$(grep -c codegraph <<<"$out")" = 1 ] && grep -q '^new-split' "$CMUX_LOG" \
     && pass "cg-4: a hanging codegraph does not hold up spawn (${el}s)" \
     || fail "cg-4: codegraph timeout" "rc=$rc el=$el out=${out:0:300}"
 }
