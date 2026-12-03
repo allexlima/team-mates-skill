@@ -29,5 +29,6 @@ FINDINGS: numbered, each with evidence (file:line, command output, or source)
 CONFIDENCE: high/medium/low per finding
 STALE FACTS: facts.md entries contradicted, with evidence (or "none")
 OPEN QUESTIONS: what you couldn't verify
+CODEGRAPH: what you used it for, or why not (omit when codegraph is not installed)
 PARALLELISM: how many subagents you dispatched and for what (or why the work was not splittable)
 ```

@@ -105,3 +105,21 @@ the slowest teammate sets the pace for the whole team.
   `cmux notify --title "<team>-<role>" --subtitle "<team>-<role>" --body "NEEDS INPUT: <one-line summary>"`
   (keeps the banner). Do not rely on the ring surviving your pane. Skip silently if cmux is not
   available (--inline mode, or a tmux run).
+
+## CodeGraph (only when `codegraph` is installed)
+
+Spawn indexes your checkout for you. Check with `codegraph status` in the directory you
+work in; if it shows no index, run `codegraph init -y --local-only` there. Keep `.codegraph/`
+out of commits (if `git status` lists it, add it to `$(git rev-parse --git-common-dir)/info/exclude`).
+
+- Before grep, find or Read on code, ask CodeGraph: `codegraph explore "<symbols or question>"`
+  (MCP `codegraph_explore` when listed). Name every file and symbol you care about in one query.
+- Before changing a function run `codegraph callers <symbol>` and `codegraph impact <symbol>`.
+  Every caller is in your scope: tests, fixtures, other modules.
+- Read one symbol with `codegraph node <symbol or file>`.
+- Run `codegraph sync` after every edit, rebase or merge so the index matches your branch.
+- CodeGraph indexes some languages only (`codegraph files` lists what it has). For files
+  it does not list (shell scripts, configs, docs, logs) use grep/Read straight away, and when
+  a query finds nothing, fall back the same way. Do not mention the fallback.
+- Add `CODEGRAPH:` to your report: what you used it for, or why you did not (for example, only
+  unindexed files changed).
