@@ -17,8 +17,12 @@ the slowest teammate sets the pace for the whole team.
 - **Verify what comes back.** A subagent's report is a claim, not a fact. Check the
   evidence it cites (file:line, command output) before repeating it in your own report.
   If you could not verify something, say so rather than passing it along.
-- **Report what you parallelised** on the PARALLELISM line of your report, so the lead
-  can see it happened.
+- **Run at least 2 subagents per task** (at most 4 at once), launched in one message. The
+  only exception is a single dependent chain where each step needs the previous step's
+  result. Report what you parallelised on the PARALLELISM line, so the lead can see it
+  happened. A report whose latest PARALLELISM line shows fewer than 2 subagents is refused
+  unless the line carries `serial: <why>`, for example `serial: one dependent chain, each
+  edit needs the last result`.
 - **Cap at 4 concurrent subagents per dispatch.** Dispatch at most 4 agents in a single
   message. A 5th concurrent Agent call fails at launch with "Concurrent subagent limit
   reached"; it never runs. Dispatch in batches of 4, wait for all 4 to return, then
