@@ -180,6 +180,26 @@ _secret_lines() { sed -E 's/(^|[^A-Za-z0-9._%+-])git@/\1git /g' | grep -nEi -- "
 # porcelain row is always the main worktree). Outside git, `git` fails, pipefail makes the
 # pipeline fail, and it falls back to $PWD.
 _root() { git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p' || pwd; }
+
+# Index <dir> for codegraph when it is installed, so the teammate starts on a current index: a fresh
+# --worktree gets its own (init), a shared checkout syncs the one it has. --local-only makes
+# .codegraph/ ignore itself, so the index never shows in git status. Indexing must never cost a
+# teammate its start: a failure is one warning line, and after TEAM_CODEGRAPH_TIMEOUT seconds
+# (default 10) spawn stops waiting and leaves the run to finish in the background.
+_codegraph_index() {  # <dir> <init|auto>
+  command -v codegraph >/dev/null 2>&1 || return 0
+  local d=$1 t=${TEAM_CODEGRAPH_TIMEOUT:-10} pid i=0 rc=0 args=(init -y --local-only "$1")
+  [[ $t =~ ^[0-9]+$ ]] || t=10
+  [ "$2" = auto ] && [ -d "$d/.codegraph" ] && args=(sync -q "$d")
+  codegraph "${args[@]}" >/dev/null 2>&1 </dev/null & pid=$!
+  while kill -0 "$pid" 2>/dev/null && [ "$i" -lt $((t * 10)) ]; do sleep 0.1; i=$((i + 1)); done
+  if kill -0 "$pid" 2>/dev/null; then
+    echo "warn: codegraph ${args[0]} still running after ${t}s for $d; left to finish in the background" >&2
+    return 0
+  fi
+  wait "$pid" || rc=$?
+  [ "$rc" = 0 ] || echo "warn: codegraph ${args[0]} failed (exit $rc) for $d; the teammate starts without a fresh index" >&2
+}
 _roles_lib() { echo "${TEAM_ROLES_DIR:-$HOME/.claude/team/roles}"; }
 # The caveman style's SKILL.md, from wherever the agent can have it: project skills, user skills,
 # ~/.agents (npx skills), then any installed plugin's skills/caveman (or caveman-mode). Exit 1 if none.
@@ -1137,6 +1157,7 @@ with open(tmp, "w", encoding="utf-8") as f:
 os.replace(tmp, p)
 PY
 fi
+_codegraph_index "$dir" "$([ -n "$worktree" ] && [ -z "$resume" ] && echo init || echo auto)"
 cavefile=$(_caveman_file) || cavefile=
 rulesfile="$here/../references/teammate-rules.md"
 # claude keeps only the LAST --append-system-prompt-file, so these are concatenated
