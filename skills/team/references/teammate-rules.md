@@ -17,8 +17,12 @@ the slowest teammate sets the pace for the whole team.
 - **Verify what comes back.** A subagent's report is a claim, not a fact. Check the
   evidence it cites (file:line, command output) before repeating it in your own report.
   If you could not verify something, say so rather than passing it along.
-- **Report what you parallelised** on the PARALLELISM line of your report, so the lead
-  can see it happened.
+- **Run at least 2 subagents per task**, launched in one message. The only exception
+  is a single dependent chain where each step needs the previous step's result.
+  Report what you parallelised on the PARALLELISM line, so the lead can see it happened.
+  Start the line with the number, as in `PARALLELISM: 3 subagents, ...`. A report whose latest
+  PARALLELISM line shows fewer than 2 subagents is refused
+  unless it carries `serial: <why>`, such as `serial: one dependent chain`.
 - **Cap at 4 concurrent subagents per dispatch.** Dispatch at most 4 agents in a single
   message. A 5th concurrent Agent call fails at launch with "Concurrent subagent limit
   reached"; it never runs. Dispatch in batches of 4, wait for all 4 to return, then
@@ -105,3 +109,21 @@ the slowest teammate sets the pace for the whole team.
   `cmux notify --title "<team>-<role>" --subtitle "<team>-<role>" --body "NEEDS INPUT: <one-line summary>"`
   (keeps the banner). Do not rely on the ring surviving your pane. Skip silently if cmux is not
   available (--inline mode, or a tmux run).
+
+## CodeGraph (only when `codegraph` is installed)
+
+Spawn indexes your checkout for you. Check with `codegraph status` in the directory you
+work in; if it shows no index, run `codegraph init -y --local-only` there. Keep `.codegraph/`
+out of commits (if `git status` lists it, add it to `$(git rev-parse --git-common-dir)/info/exclude`).
+
+- Before grep, find or Read on code, ask CodeGraph: `codegraph explore "<symbols or question>"`
+  (MCP `codegraph_explore` when listed). Name every file and symbol you care about in one query.
+- Before changing a function run `codegraph callers <symbol>` and `codegraph impact <symbol>`.
+  Every caller is in your scope: tests, fixtures, other modules.
+- Read one symbol with `codegraph node <symbol or file>`.
+- Run `codegraph sync` after every edit, rebase or merge so the index matches your branch.
+- CodeGraph indexes some languages only (`codegraph files` lists what it has). For files
+  it does not list (shell scripts, configs, docs, logs) use grep/Read straight away, and when
+  a query finds nothing, fall back the same way. Do not announce the fallback.
+- Add `CODEGRAPH:` to your report: what you used it for, or why you did not (for example, only
+  unindexed files changed).
