@@ -189,7 +189,7 @@ else
   echo "SKIP  X9: tmux not installed"
 fi
 
-# X11: a lead outside tmux ($TMUX unset) still finds teammates opened on a non-default server (-L/-S)
+# X14: a lead outside tmux ($TMUX unset) still finds teammates opened on a non-default server (-L/-S)
 if [ -n "$REAL_TMUX" ]; then
   sock="team-test11-$$"
   env PATH="$RP" "$REAL_TMUX" -L "$sock" new-session -d -s t -x 200 -y 50
@@ -203,10 +203,10 @@ if [ -n "$REAL_TMUX" ]; then
   left=$("$REAL_TMUX" -L "$sock" list-panes -a -F '#{pane_title}' 2>&1 | grep -cx 'x11-a' || true)
   "$REAL_TMUX" -L "$sock" kill-server 2>/dev/null || true
   { [ $rc = 0 ] && [ "$left" = 0 ] && grep -q 'closed' <<<"$o2" && ! grep -qi 'gone' <<<"$st"; } \
-    && pass "X11: lead outside tmux: status sees and close removes a teammate on a non-default server" \
-    || fail "X11: non-default server" "rc=$rc p11=$p11 left=[$left] st=[$st] o2=[$o2] o=[$o]"
+    && pass "X14: lead outside tmux: status sees and close removes a teammate on a non-default server" \
+    || fail "X14: non-default server" "rc=$rc p11=$p11 left=[$left] st=[$st] o2=[$o2] o=[$o]"
 else
-  echo "SKIP  X11: tmux not installed"
+  echo "SKIP  X14: tmux not installed"
 fi
 
 # X13: a teammate on the DEFAULT server keeps a bare pane ref. tmux itself is the oracle for the
