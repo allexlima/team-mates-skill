@@ -1616,6 +1616,39 @@ _br_has() { git -C "$1" rev-parse -q --verify "refs/heads/$BR" >/dev/null; }
   rm -rf "$TEAM_REG_DIR/team-$TM"*
 }
 
+# br-8: a tag named like the branch must not stand in for it (git resolves refs/tags first).
+{
+  _br_setup br8; _br_push; _git -C "$R" tag "$BR" main
+  out=$(cd "$R" && PATH="$NOGH_PATH" bash "$TEAM_SH" clean "$TM" 2>&1) || true
+  _br_has "$R" && _br_has "$W/br8-origin.git" \
+    && pass "br-8: a same-named tag does not make an unmerged branch look merged" \
+    || fail "br-8: tag shadows branch" "local=$(_br_has "$R" || echo gone) out=$out"
+  rm -rf "$TEAM_REG_DIR/team-$TM"*
+}
+# br-9: origin's copy has a commit the local branch lacks: local goes, origin's copy stays.
+{
+  _br_setup br9; _br_merge; _br_push
+  C="$W/br9-clone"; git clone -q "$W/br9-origin.git" "$C"; _git -C "$C" checkout -q "$BR"
+  printf 'z\n' > "$C/z.txt"; _git -C "$C" add z.txt; _git -C "$C" commit -q -m "feat: z"; _git -C "$C" push -q origin "$BR"
+  out=$(cd "$R" && PATH="$W/ghbin:$PATH" GH_PR_STATE=MERGED GH_PR_BASE=dev bash "$TEAM_SH" clean "$TM" 2>&1) || true
+  ! _br_has "$R" && _br_has "$W/br9-origin.git" \
+    && pass "br-9: an origin branch with unmerged commits is kept" \
+    || fail "br-9: origin extra commit kept" "local=$(_br_has "$R" && echo kept) origin=$(_br_has "$W/br9-origin.git" || echo gone) out=$out"
+  rm -rf "$TEAM_REG_DIR/team-$TM"*
+}
+# br-10: a live teammate's merged-looking (fresh, no commits) worktree and branch are left alone.
+{
+  R="$W/br10"; _mkgit "$R"; pf="$R/p.md"; printf 'prompt\n' > "$pf"; TM="br10$$"
+  _git -C "$R" branch -M main; git init -q --bare "$W/br10-origin.git"; _git -C "$R" remote add origin "$W/br10-origin.git"
+  _git -C "$R" push -q origin main; _git -C "$R" fetch -q origin; _git -C "$R" remote set-head origin main >/dev/null
+  (cd "$R" && bash "$TEAM_SH" spawn --worktree "$TM" r "$pf" sonnet) >/dev/null 2>&1 || true
+  BR="team/$TM-r"; wt="$R/.team/worktrees/$TM-r"
+  out=$(cd "$R" && PATH="$NOGH_PATH" bash "$TEAM_SH" clean "$TM" 2>&1) || true
+  [ -d "$wt" ] && _br_has "$R" \
+    && pass "br-10: clean keeps a live teammate's worktree and branch" \
+    || fail "br-10: live teammate kept" "wt=$([ -d "$wt" ] || echo gone) out=$out"
+  rm -rf "$TEAM_REG_DIR/team-$TM"*
+}
 # br-7: a squash-merged PR (new commit on dev, same content): deleted like a merged one.
 {
   _br_setup br7

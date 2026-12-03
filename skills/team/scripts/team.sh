@@ -191,10 +191,11 @@ _root() { git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p' 
 # A teammate branch is merged when nothing in it is missing from its integration branch: the PR's
 # base when `gh` reports the PR MERGED, else the default branch (origin/HEAD). `git cherry` decides,
 # per commit or, for a squash merge, for the branch's change as a whole. Protected names, an OPEN
-# PR and any commit the integration branch lacks keep it. Returns 0 when <branch> may go; sets _integ, or _why on a keep.
+# PR and any commit the integration branch lacks keep it. Returns 0 when <branch> may go; sets _integ and _iref (the ref
+# compared with), or _why on a keep.
 _merged() {  # <root> <branch>
-  local root=$1 b=$2 def cur st='' base='' ref c n mb sq
-  _integ='' _why=''
+  local root=$1 b=$2 def cur st='' base='' ref c n
+  _integ='' _iref='' _why=''
   def=$(git -C "$root" symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null || true); def=${def#origin/}
   cur=$(git -C "$root" branch --show-current 2>/dev/null || true)
   case " main master dev $def $cur " in *" $b "*) _why=protected; return 1 ;; esac
@@ -209,32 +210,47 @@ _merged() {  # <root> <branch>
   # The merge happened on origin: compare with its copy, fetched now, when there is one.
   GIT_TERMINAL_PROMPT=0 git -C "$root" fetch -q origin "$_integ" 2>/dev/null || true
   ref=$_integ; git -C "$root" rev-parse -q --verify "refs/remotes/origin/$_integ" >/dev/null && ref="origin/$_integ"
-  c=$(git -C "$root" cherry "$ref" "$b" 2>/dev/null) || { _why="cannot compare with $_integ"; return 1; }
+  c=$(git -C "$root" cherry "$ref" "refs/heads/$b" 2>/dev/null) || { _why="cannot compare with $_integ"; return 1; }
   n=$(grep -c '^+' <<<"$c" || true)
-  if [ "$n" != 0 ]; then
-    # A squash merge leaves new commit ids: compare the branch's whole change as one commit instead.
-    mb=$(git -C "$root" merge-base "$ref" "$b" 2>/dev/null) \
-      && sq=$(GIT_AUTHOR_NAME=team GIT_AUTHOR_EMAIL=team@localhost GIT_COMMITTER_NAME=team \
-        GIT_COMMITTER_EMAIL=team@localhost git -C "$root" commit-tree "$b^{tree}" -p "$mb" -m squash 2>/dev/null) \
-      && [ "$(git -C "$root" cherry "$ref" "$sq" 2>/dev/null)" = "- $sq" ] && n=0
-  fi
-  [ "$n" = 0 ] || { _why="$n commit(s) not in $_integ"; return 1; }
+  [ "$n" = 0 ] || _squashed "$root" "$ref" "refs/heads/$b" || { _why="$n commit(s) not in $_integ"; return 1; }
+  _iref=$ref
+}
+
+# 0 when <commit>'s change, taken as one commit, is already in <ref>: how a squash merge looks.
+_squashed() {  # <root> <ref> <commit>
+  local mb sq
+  mb=$(git -C "$1" merge-base "$2" "$3" 2>/dev/null) || return 1
+  sq=$(GIT_AUTHOR_NAME=team GIT_AUTHOR_EMAIL=team@localhost GIT_COMMITTER_NAME=team \
+    GIT_COMMITTER_EMAIL=team@localhost git -C "$1" commit-tree "$3^{tree}" -p "$mb" -m squash 2>/dev/null) || return 1
+  [ "$(git -C "$1" cherry "$2" "$sq" 2>/dev/null)" = "- $sq" ]
+}
+
+# 0 when <commit> holds nothing <ref> lacks (per commit, or squashed). For a remote's copy of a branch.
+_in_ref() {  # <root> <ref> <commit>
+  local c
+  c=$(git -C "$1" cherry "$2" "$3" 2>/dev/null) || return 1
+  ! grep -q '^+' <<<"$c" || _squashed "$@"
 }
 
 # Delete a merged branch locally, on the no-mistakes gate (a local bare repo: its ref is dropped
 # directly, so the gate's push hook never sees a delete) and on origin when GitHub left it there.
 _drop_branch() {  # <root> <branch>  (after _merged said yes and its worktree is gone)
-  local root=$1 b=$2 url
-  git -C "$root" branch -q -d "$b" 2>/dev/null || git -C "$root" branch -q -D "$b" 2>/dev/null \
+  local root=$1 b=$2 url tip
+  git -C "$root" branch -q -d -- "$b" 2>/dev/null || git -C "$root" branch -q -D -- "$b" 2>/dev/null \
     || { echo "kept branch $b (git would not delete it; checked out somewhere?)"; return 0; }
   echo "deleted branch $b (merged into $_integ)"
+  # A remote copy goes only when its own tip is merged too (it may hold commits pushed from elsewhere).
   if url=$(git -C "$root" remote get-url no-mistakes 2>/dev/null) && [ -d "$url" ] \
-    && git --git-dir="$url" rev-parse -q --verify "refs/heads/$b" >/dev/null; then
-    git --git-dir="$url" update-ref -d "refs/heads/$b" && echo "deleted $b on the no-mistakes gate"
-    git -C "$root" update-ref -d "refs/remotes/no-mistakes/$b" 2>/dev/null || true
+    && tip=$(git --git-dir="$url" rev-parse -q --verify "refs/heads/$b^{commit}"); then
+    if { git -C "$root" cat-file -e "$tip^{commit}" 2>/dev/null || git -C "$root" fetch -q "$url" "$tip" 2>/dev/null; } && _in_ref "$root" "$_iref" "$tip"; then
+      git --git-dir="$url" update-ref -d "refs/heads/$b" "$tip" && echo "deleted $b on the no-mistakes gate"
+      git -C "$root" update-ref -d "refs/remotes/no-mistakes/$b" 2>/dev/null || true
+    else echo "kept $b on the no-mistakes gate (commits not in $_integ)"; fi
   fi
-  if GIT_TERMINAL_PROMPT=0 git -C "$root" ls-remote --exit-code -q --heads origin "$b" >/dev/null 2>&1; then
-    if GIT_TERMINAL_PROMPT=0 git -C "$root" push -q origin --delete "$b" 2>/dev/null; then echo "deleted $b on origin"
+  if tip=$(GIT_TERMINAL_PROMPT=0 git -C "$root" ls-remote -q origin "refs/heads/$b" 2>/dev/null | awk 'NR==1{print $1}') && [ -n "$tip" ]; then
+    if ! { { git -C "$root" cat-file -e "$tip^{commit}" 2>/dev/null || GIT_TERMINAL_PROMPT=0 git -C "$root" fetch -q origin "$tip" 2>/dev/null; } && _in_ref "$root" "$_iref" "$tip"; }; then
+      echo "kept $b on origin (commits not in $_integ)"
+    elif GIT_TERMINAL_PROMPT=0 git -C "$root" push -q origin --delete "refs/heads/$b" 2>/dev/null; then echo "deleted $b on origin"
     else echo "warn: could not delete $b on origin; delete it there by hand" >&2; fi
   fi
 }
@@ -758,6 +774,8 @@ if [ "$sub" = clean ]; then
     if [ -n "$owner" ]; then [ "$owner" = "$team" ] || { echo "kept $wt (team $owner's)"; continue; }
     elif [ -f "$reg" ]; then grep -qxF -- "$t" <<<"$mine" || continue
     elif grep -qxF -- "$t" <<<"$others"; then echo "kept $wt (another team's)"; continue; fi
+    if [ -f "$reg" ] && awk -v t="$t" '$4==t && $9!="finished" {f=1} END{exit !f}' "$reg"; then
+      echo "kept $wt (its teammate is live)"; continue; fi
     b=$(git -C "$wt" branch --show-current 2>/dev/null || true)
     if git -C "$root" worktree remove "$wt" 2>/dev/null; then echo "removed $wt"
       if [ -n "$b" ]; then if _merged "$root" "$b"; then _drop_branch "$root" "$b"; else echo "kept branch $b ($_why)"; fi; fi
