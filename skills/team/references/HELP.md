@@ -134,7 +134,8 @@ a one-time pointer note is added to CLAUDE.local.md — never to CLAUDE.md):
                                every teammate reads it first and flags stale entries
     .team/roles/<role>.md      Roles saved in this project (override shared roles)
     .team/runs/<date>-<team>/  tasks.md · prompts/ · reports/ · status/ · events/ · synthesis.md
-    .team/worktrees/           build-run worktrees (removed on shutdown if clean)
+    .team/worktrees/           build-run worktrees (removed on shutdown if clean, with the
+                               branch once its PR is merged)
 Only conclusions and pointers are stored — never secrets, PII, or raw data.
 
 Shared role library: `~/.claude/team/roles/` (outside any repo; make it a private git
@@ -355,10 +356,26 @@ A bad dir (not a real directory you own with mode 700, or a symlink) exits 3 wit
   1M for a `[1m]` model). Try it with no team: `python3 scripts/monitor_tui.py --demo` (or
   `uv run --script scripts/monitor_tui.py --demo` when only uv is installed).
 - Say "shut down the team" to close all teammate panes/tabs (the run record stays;
-  clean worktrees are removed, branches and PRs stay). `team.sh clean <team>` removes only
-  worktrees that team spawned: each records its team at spawn, and the record survives
-  `close`, so `clean foo` keeps `foo-bar`'s worktrees (it prints `kept <wt> (team foo-bar's)`).
-  Worktrees spawned before v0.2.2 have no record and still follow the registry rule.
+  clean worktrees are removed, and so are the branches whose PR is merged). `team.sh clean <team>`
+  removes only worktrees that team spawned: each records its team at spawn, and the record
+  survives `close`, so `clean foo` keeps `foo-bar`'s worktrees (it prints `kept <wt> (team foo-bar's)`).
+  Worktrees spawned before v0.2.2 have no record and still follow the registry rule. A worktree
+  whose teammate is still live stays, branch included (`kept <wt> (its teammate is live)`).
+- Branch cleanup is the default. After `clean` removes a worktree, or `finish` closes a
+  `--worktree` teammate, the branch is deleted locally, on the no-mistakes gate and on
+  `origin` once it counts as merged: `git cherry` finds no commit missing from the
+  integration branch, per commit or as a whole branch, so a squash merge counts. With `gh`,
+  the integration branch is the PR's base once `gh pr view` says MERGED. Otherwise it is the
+  branch `origin/HEAD` points to. Without `gh` that is always the case, and an open PR
+  goes unseen. Always kept, with a `kept branch <b> (<why>)` line: `main`, `master`, `dev`,
+  the `origin/HEAD` branch, the integration branch, the main checkout's current branch, the
+  branch of an open PR, and any branch with commits the integration branch lacks. A branch
+  merged only into `dev` is kept when there is no `gh`. A later `--resume` of a removed
+  teammate is refused (its session directory is gone).
+- Two teams cannot take the same worktree name. A title is `<team>-<role>`, so team `foo`
+  with role `bar-x` and team `foo-bar` with role `x` both mean `foo-bar-x`. The first team
+  keeps the name; the second spawn exits 2 with `<title> is already team <other>'s teammate
+  here (a title is <team>-<role>); pick another role name`.
 
 ## Output
 Consensus (findings that survived challenge, with evidence) · Disputed (each
@@ -378,6 +395,7 @@ available and fit the run; `--no-caveman` and `--no-gate` are the opt-outs.
 | `diagram-design` skill | Diagrams | Use a Mermaid or ASCII diagram |
 | `caveman` skill (found in `<project>/.claude/skills`, `~/.claude/skills`, `~/.agents/skills`, then any installed plugin's `skills/caveman` or `skills/caveman-mode`) | Terse teammate output, saves tokens | Teammates write normal prose, as with `--no-caveman` |
 | Chrome DevTools MCP + Google Chrome stable | UI QA by teammates | The report says "UI checks not done: no browser tools"; UI claims stay unverified |
+| `codegraph` CLI | Spawn indexes each teammate's checkout, waiting at most 10 s and warning without blocking. A worktree gets its own index; any other spawn runs `sync` when the directory or a parent has an index, else `init`. The lead and every teammate must query it before grep or Read, and the reminder hook nudges teammates. Installing it is the only requirement. It indexes Python, YAML and many other languages, but not Bash, so shell scripts, Markdown and configs go straight to grep and Read | Nothing is indexed, no reminder, and reports omit the `CODEGRAPH:` line |
 | `no-mistakes` CLI | The build-run gate that pushes and opens each PR; a `--worktree` spawn warns when it is installed but the repo has no gate (run `team.sh gate-init`) | No gate, as with `--no-gate`: commits stay local; the lead or TL pushes and opens the PRs by hand |
 
 ## Notes
@@ -423,10 +441,21 @@ available and fit the run; `--no-caveman` and `--no-gate` are the opt-outs.
     private scratch dir (`$TEAM_SCRATCH`) and, inside the run dir, its own report, status
     file and `tasks.md`. Other teammates' reports, prompts and status files are denied, and
     `/tmp` and `~/.claude` (memory, plans) are off limits. On a non-build run the run dir sits
-    inside the project, and the same rule holds. And git
+    inside the project, and the same rule holds. On a non-build run (or a plain spawn) the
+    fence also denies other teammates' worktrees under `.team/worktrees`; a `--worktree`
+    teammate's siblings already fall outside its roots, and its own worktree stays editable. And git
     commands that skip hooks (`--no-verify`, `commit -n`, core.hooksPath, aliases or
     include files set with `-c`, `--config-env` or `git config`, and the `GIT_CONFIG*`
     variables), also after `-C <dir>`, `sudo`, `env` or inside `sh -c`.
+  - PreToolUse codegraph reminder (teammates only; the lead has no plugin and relies on
+    the rules text). When `codegraph` is installed and the teammate's directory has an
+    index, a Read, Grep or Glob of an indexed file adds a one-line reminder to use
+    `codegraph explore`, `node` or `callers` first, on the 1st such call and then every
+    10th. It never denies, and it stops once the session has run codegraph (a Bash
+    `codegraph ...` or a codegraph MCP tool). It stays silent without the binary, the
+    index or `TEAM_SCRATCH`, and for files codegraph does not index (shell scripts,
+    Markdown). Its state lives in the teammate's `$TEAM_SCRATCH`, so it is per teammate,
+    not per session, and survives `/clear`.
   The fence does not make Bash safe. Every other Bash write is unfenced, and so is git run
   through `eval`, backticks, `xargs` or another interpreter (`python3 -c`), git pointed at
   another config with `HOME=` or `XDG_CONFIG_HOME=`, and aliases already in your git config.
