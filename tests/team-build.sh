@@ -1111,7 +1111,7 @@ _allow_of() {  # the --allowedTools value in the last logged spawn command, shel
   _reset_logs
   (cd "$R" && bash "$TEAM_SH" spawn "$TM" s "$pf" sonnet) >/dev/null 2>&1 || true
   a=$(_allow_of); miss=
-  for e in Read Glob Grep Edit Write Agent SendMessage ListAgents 'Bash(git status:*)' 'Bash(git diff:*)' \
+  for e in Read Glob Grep Agent SendMessage ListAgents 'Bash(git status:*)' 'Bash(git diff:*)' \
       'Bash(git log:*)' 'Bash(git add:*)' 'Bash(git commit:*)' \
       'Bash(bash ~/.claude/skills/team/scripts/team.sh facts-lint:*)' 'mcp__plugin_chrome-devtools-mcp_chrome-devtools__*'; do
     case ",$a," in *",$e,"*) ;; *) miss+=" $e" ;; esac
@@ -1130,6 +1130,41 @@ _allow_of() {  # the --allowedTools value in the last logged spawn command, shel
   rm -f "$TEAM_REG_DIR/team-$TM.tabs"
   [ "$a" = "$want" ] && pass "perm-2: haiku-tier allowlist is unchanged" \
     || fail "perm-2: haiku allowlist" "got=$a want=$want"
+}
+
+# perm-6: outside a build run, a non-haiku teammate's Edit is scoped to its run-dir files plus the
+# paths its own tasks.md lines list under `owns:` (root-relative; a dir gets /**, a path not yet on disk
+# gets both; a (note) may hold commas). Another teammate's
+# files, `read-only`, absolute paths, `..` and odd characters are left out; no bare Edit/Write.
+{
+  R="$W/perm6"; _mkgit "$R"; RUNP="$R/.team/runs/x-perm6"; _mkrun "$RUNP"; mkdir -p "$R/docs"
+  TM="permo$$"; pf="$RUNP/prompts/o.md"; printf 'prompt\n' > "$pf"
+  cat > "$RUNP/tasks.md" <<EOF
+$TM-o — model: sonnet — spec: new
+- [ ] T1 $TM-o: a — owns: src/a.py, docs (+ its index) — needs: -
+- [ ] T2 $TM-other: b — owns: src/b.py — needs: -
+- [x] T3 $TM-o: c — owns: read-only — needs: T1
+- [ ] T4 $TM-o: d — owns: ../esc.txt, /etc/passwd, x),Bash(rm:*) — needs: -
+- [ ] T5 any: e — owns: src/any.py — needs: -
+- [ ] T6 $TM-o: f — owns: src/f.py (see, zqnote here), gen, \`src/tick.py\` — needs: -
+EOF
+  _reset_logs
+  (cd "$R" && bash "$TEAM_SH" spawn "$TM" o "$pf" sonnet) >/dev/null 2>&1 || true
+  a=$(_allow_of); miss='' bad=''
+  for p in "$R" "$(cd "$R" && pwd -P)"; do
+    for e in "Edit(/$p/src/a.py)" "Edit(/$p/docs/**)" "Edit(/$p/src/f.py)" "Edit(/$p/gen)" "Edit(/$p/gen/**)" "Edit(/$p/src/tick.py)"; do case ",$a," in *",$e,"*) ;; *) miss+=" $e" ;; esac; done
+  done
+  for p in "$RUNP" "$(cd "$RUNP" && pwd -P)"; do
+    for e in "Edit(/$p/reports/o.md)" "Edit(/$p/tasks.md)" "Edit(/$p/status/o.txt)"; do
+      case ",$a," in *",$e,"*) ;; *) miss+=" $e" ;; esac
+    done
+  done
+  case ",$a," in *,Edit,*|*,Write,*) bad+=" bare-Edit/Write" ;; esac
+  for e in b.py any.py esc.txt passwd read-only 'rm:' 'index' zqnote; do case $a in *"$e"*) bad+=" $e" ;; esac; done
+  rm -f "$TEAM_REG_DIR/team-$TM.tabs"
+  [ -n "$a" ] && [ -z "$miss" ] && [ -z "$bad" ] \
+    && pass "perm-6: non-build Edit scoped to run files + own owns: paths" \
+    || fail "perm-6: non-build scoped Edit" "missing:$miss bad:$bad allow=$a"
 }
 
 # perm-3: on a build run (--worktree) Edit is scoped to the worktree and the teammate's run-dir files
@@ -1257,8 +1292,15 @@ _disallow_of() {
   case $line in *--settings*) fail "T28b: spawn adds no --settings" "$line" ;; *) pass "T28b: spawn adds no --settings" ;; esac
   case $line in *"TEAM_EVENTS_FILE=$run/events/worker.jsonl "*) pass "T28b: TEAM_EVENTS_FILE in the run dir" ;;
     *) fail "T28b: TEAM_EVENTS_FILE in the run dir" "$line" ;; esac
-  case $line in *"TEAM_FENCE_ROOTS=$R:$run:$scr "*) pass "T28b: fence roots = dir:run:scratch" ;;
-    *) fail "T28b: fence roots = dir:run:scratch" "$line" ;; esac
+  fr="$R:$scr:-$run:=$run/reports/worker.md:=$run/status/worker.txt:=$run/tasks.md"
+  case $line in *"TEAM_FENCE_ROOTS='$fr' "*) pass "T28b: fence roots = dir, scratch, run dir only its own files" ;;
+    *) fail "T28b: fence roots = dir, scratch, run dir only its own files" "want $fr in: $line" ;; esac
+  # tmux runs the launch command in the user's shell; zsh expands a bare `:=word` in an assignment.
+  asg=$(grep -oE "TEAM_FENCE_ROOTS='[^']*'" <<<"$line" | head -1)
+  if command -v zsh >/dev/null 2>&1; then
+    [ "$(zsh -fc "$asg; print -r -- \$TEAM_FENCE_ROOTS" 2>&1)" = "$fr" ] && pass "T28b: fence roots survive zsh" \
+      || fail "T28b: fence roots survive zsh" "$(zsh -fc "$asg; print -r -- \$TEAM_FENCE_ROOTS" 2>&1)"
+  fi
   case "$(ls -ld "$run/events") $(ls -ld "$scr")" in drwx------*" "drwx------*) pass "T28b: events and scratch dirs are 0700" ;;
     *) fail "T28b: events and scratch dirs are 0700" "$(ls -ld "$run/events" "$scr" 2>&1)" ;; esac
 
@@ -1342,6 +1384,25 @@ _disallow_of() {
     || fail "T28b: clean removes its own worktree, not a prefixed team's" "$(ls -d "$R"/.team/worktrees/*"$T"*)"
   _git -C "$R" worktree remove --force "$R/.team/worktrees/$T-bar-x" 2>/dev/null || true
   rm -rf "$D/team-$T"*
+}
+
+# own-1: worktree ownership survives `close`. Both teams spawned their worktrees, then both were
+# closed (registries gone): `clean foo` removes foo's committed worktree, never foo-bar's.
+{
+  R="$W/own"; _mkgit "$R"; pf="$R/p.md"; printf 'prompt\n' > "$pf"; T="own$$"
+  _reset_logs
+  (cd "$R" && bash "$TEAM_SH" spawn --worktree "$T" a "$pf" sonnet) >/dev/null 2>&1 || true
+  e2=$(cd "$R" && bash "$TEAM_SH" spawn --worktree "$T-bar" x "$pf" sonnet 2>&1) || true
+  rm -f "$TEAM_REG_DIR/team-$T.tabs" "$TEAM_REG_DIR/team-$T-bar.tabs"
+  [ -d "$R/.team/worktrees/$T-bar-x" ] || fail "own-0: second team's worktree spawned" "$e2"
+  out=$(cd "$R" && bash "$TEAM_SH" clean "$T" 2>&1) || true
+  [ ! -e "$R/.team/worktrees/$T-a" ] && [ -d "$R/.team/worktrees/$T-bar-x" ] \
+    && pass "own-1: clean after both teams closed keeps the prefixed team's worktree" \
+    || fail "own-1: clean keeps a closed prefixed team's worktree" "out=$out ls=$(ls "$R/.team/worktrees" 2>&1)"
+  out=$(cd "$R" && bash "$TEAM_SH" clean "$T-bar" 2>&1) || true
+  [ ! -e "$R/.team/worktrees/$T-bar-x" ] && pass "own-2: clean removes its own closed team's worktree" \
+    || fail "own-2: clean removes its own closed worktree" "out=$out"
+  rm -rf "$TEAM_REG_DIR/team-$T"*
 }
 
 # ══════════════════════════════════════════════════════════════════

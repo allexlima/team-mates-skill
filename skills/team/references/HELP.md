@@ -162,6 +162,8 @@ On a new machine the shared library starts empty until you sync it.
                         there; permission, idle and stalled? come from the event log
                         (see the states below), there is no
                         sidebar pill, and clicking a row needs tmux's `mouse on` (the number keys always work).
+                        Teammates opened on a non-default tmux server (`tmux -L` / `-S`) are still
+                        found when your own shell has no `$TMUX`.
     --inline            No panes: teammates run as subagents inside your session.
                         Works without cmux.
 
@@ -296,10 +298,40 @@ A bad dir (not a real directory you own with mode 700, or a symlink) exits 3 wit
   line), STEP keeps the `k/N`, and `status --json` carries it as `step_k` and `step_n`. All of these are **self-reported** — the teammate's own estimate,
   since no measured per-teammate progress signal exists — so treat them as a rough
   indication, not a measurement.
-- **The TUI monitor.** When the status pane is a terminal and Textual is importable by
-  `python3` (or `uv` is installed, which fetches it on first use), the pane runs the
-  full-screen monitor in `scripts/monitor_tui.py` instead of the frame above. It shows the
-  same states, NEEDS YOU rows, overall % and team ETA (it reads `team.sh status --json` and
+- **Where the TUI comes from.** When the status pane is a terminal, it runs the full-screen
+  monitor in `scripts/monitor_tui.py` instead of the frame above. It looks for Textual in
+  this order:
+  1. `python3` can import it (version 1 to 8): used as is, nothing downloads.
+  2. `uv` is installed: `uv run --script` fetches `textual==8.2.8`, the exact pin in the
+     script's header, on the first open. The pane prints `monitor: installing textual with
+     uv (first run only)...`; with uv's cache warm it prints nothing.
+  3. Neither: the classic pane.
+
+  If the TUI is skipped for any reason other than your choice, the pane prints one line to
+  stderr, waits 3 s, then shows the classic pane:
+  `monitor: TUI unavailable (<reason>); using text monitor. Fix: <fix>. See /team --help.`
+  The reasons are `Textual is not installed and uv was not found` (fix: `pip install
+  textual`, or install uv), `Textual <version> is installed but the TUI needs Textual 1-8,
+  and uv was not found` (fix: `pip install "textual>=1,<9"`, or install uv), `could not
+  install textual: network/index error` (fix: `pip install textual`, or point uv at your
+  index), and `the TUI stopped with exit code N` (fix: run the TUI command it prints, ending
+  in `--team <team>`, by hand to see the error).
+  `TEAM_MONITOR_UI=classic` skips all of this and keeps the classic pane, silently.
+
+  **Behind a private package index or proxy**, uv cannot reach pypi.org. Point uv at your
+  index with its own settings, which always win: `UV_DEFAULT_INDEX` (or `UV_INDEX_URL` /
+  `UV_INDEX`) in the environment, or a `[[index]]` entry with `default = true` in a
+  `uv.toml`: your user or system one (`$XDG_CONFIG_HOME/uv/uv.toml`, default
+  `~/.config/uv/uv.toml`; any `$XDG_CONFIG_DIRS` entry, default `/etc/xdg/uv/uv.toml`; or
+  `/etc/uv/uv.toml`), or one in the skill's `scripts/` folder or any folder above it (a
+  `pyproject.toml` with a `[tool.uv]` table there counts too). The current directory is
+  ignored, because `uv run --script` ignores it. If none of those variables (including
+  `UV_CONFIG_FILE` and `UV_NO_CONFIG`) is set and none of those files exists (whatever it
+  holds), the monitor
+  reuses your pip index (`PIP_INDEX_URL`, else `pip config get global.index-url`) for that
+  one monitor process and never prints the URL. Or skip uv with `pip install textual`.
+  Textual's own dependencies resolve from the index and are not hash-pinned.
+- **The TUI monitor.** It shows the same states, NEEDS YOU rows, overall % and team ETA (it reads `team.sh status --json` and
   shows those numbers as they are, so both monitors always agree), plus: one card per live
   teammate (state, task, step, a progress bar, its own ETA, a sparkline of its % over time,
   the tool call in flight and how long it has run, context use and output tokens), the backlog
@@ -317,13 +349,16 @@ A bad dir (not a real directory you own with mode 700, or a symlink) exits 3 wit
   monitor keeps what it observed in `<run>/monitor/history.jsonl`, so a reopened monitor
   keeps its sparklines and task timings. It refreshes every 5 s (`TEAM_TUI_INTERVAL`),
   closes itself like the classic pane (`TEAM_MONITOR_AUTOCLOSE`, `TEAM_MONITOR_CLOSE_GRACE`),
-  and falls back to the classic pane if it cannot start. `TEAM_MONITOR_UI=classic` keeps
-  the classic pane; `TEAM_MONITOR_THEME` picks a Textual theme (default `tokyo-night`);
+  and falls back to the classic pane, with the line above, if it cannot start.
+  `TEAM_MONITOR_THEME` picks a Textual theme (default `tokyo-night`);
   `TEAM_CONTEXT_WINDOW` sets the context size the % is measured against (default 200k, or
   1M for a `[1m]` model). Try it with no team: `python3 scripts/monitor_tui.py --demo` (or
   `uv run --script scripts/monitor_tui.py --demo` when only uv is installed).
 - Say "shut down the team" to close all teammate panes/tabs (the run record stays;
-  clean worktrees are removed, branches and PRs stay).
+  clean worktrees are removed, branches and PRs stay). `team.sh clean <team>` removes only
+  worktrees that team spawned: each records its team at spawn, and the record survives
+  `close`, so `clean foo` keeps `foo-bar`'s worktrees (it prints `kept <wt> (team foo-bar's)`).
+  Worktrees spawned before v0.2.2 have no record and still follow the registry rule.
 
 ## Output
 Consensus (findings that survived challenge, with evidence) · Disputed (each
@@ -336,6 +371,7 @@ available and fit the run; `--no-caveman` and `--no-gate` are the opt-outs.
 
 | Dependency | Used for | Without it |
 |---|---|---|
+| Textual (`pip install textual`) or `uv` | The full-screen monitor; uv fetches Textual on first use | The classic text monitor, after a one-line reason and fix |
 | `superpowers:brainstorming` skill | The lead's step-1 brainstorm | The lead asks the same questions (outcome, audience, success) with AskUserQuestion directly |
 | `humanizer:humanizer` skill | Smoothing user-facing prose (synthesis, PR text, docs) | Prose ships as drafted; read it for stock AI phrasing yourself |
 | `beautify-github-readme` skill | README redesign | The README is written plainly, with no generated hero or section art |
@@ -348,8 +384,13 @@ available and fit the run; `--no-caveman` and `--no-gate` are the opt-outs.
 - Non-haiku teammates start in auto permission mode (set TEAM_PERMISSION_MODE to override)
   with this pre-approved allowlist, so routine local work doesn't stop on a prompt (the
   `_team_allow` list in team.sh): Read, Glob, Grep, Agent, SendMessage,
-  ListAgents, and Edit/Write (on a build run, scoped to the teammate's own worktree plus its
-  report, status file and `tasks.md`; on other runs, any path); Bash for `git status/diff/log/show/add/commit`, `ls`, `cat`, `head`, `tail`,
+  ListAgents, and Edit/Write, always scoped. On a build run that means the teammate's own worktree plus
+  its report, status file and `tasks.md`. On other runs it means that report, status file and
+  `tasks.md` plus the paths under `owns:` on the `tasks.md` lines that name the teammate (paths
+  are project-root-relative, and a directory covers everything under it). `any:` lines, other
+  teammates' lines, `read-only`, `-`, absolute paths and `..` are not pre-approved. The list is
+  read once at spawn, so a task handed over later counts only after a respawn or
+  `spawn --resume`. Bash for `git status/diff/log/show/add/commit`, `ls`, `cat`, `head`, `tail`,
   `wc`, `grep`, `rg`, `bash -n`, `pytest`, `python3 -m pytest`, `make test`, `npm test`,
   `ruff`, `cmux notify`, `no-mistakes axi`, and team.sh `facts-lint`/`status`; and the Chrome
   DevTools MCP tools (UI QA needs Google Chrome stable and the MCP enabled; see the
@@ -378,8 +419,11 @@ available and fit the run; `--no-caveman` and `--no-gate` are the opt-outs.
     and a flag when a subagent raised it) in `.team/runs/<run>/events/<role>.jsonl`. Tool
     input, prompts, messages and agent ids are never recorded.
   - PreToolUse fence, enforced even in auto mode. It blocks Edit/Write/MultiEdit/
-    NotebookEdit outside the teammate's worktree, run dir and private scratch dir
-    (`$TEAM_SCRATCH`), so `/tmp` and `~/.claude` (memory, plans) are off limits; and git
+    NotebookEdit outside the teammate's worktree (on a non-build run, its own dir), its
+    private scratch dir (`$TEAM_SCRATCH`) and, inside the run dir, its own report, status
+    file and `tasks.md`. Other teammates' reports, prompts and status files are denied, and
+    `/tmp` and `~/.claude` (memory, plans) are off limits. On a non-build run the run dir sits
+    inside the project, and the same rule holds. And git
     commands that skip hooks (`--no-verify`, `commit -n`, core.hooksPath, aliases or
     include files set with `-c`, `--config-env` or `git config`, and the `GIT_CONFIG*`
     variables), also after `-C <dir>`, `sudo`, `env` or inside `sh -c`.

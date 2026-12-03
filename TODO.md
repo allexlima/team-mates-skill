@@ -39,17 +39,15 @@ Reported by tm2-tui (branch `feat/tui-monitor`); not re-measured here.
 - [ ] Mouse clicks in the TUI monitor under cmux are unverified. cmux `send-key`/`send` cannot
       synthesize clicks, so a person has to click a card in a real cmux pane: a click should focus,
       a double-click should open details, and cmux should not take the click first.
-- [ ] Check the transcript path and fields the TUI reads against a current Claude Code release
-      (`~/.claude/projects/*/<session-id>.jsonl`, `message.usage`, `tool_use`/`tool_result`):
-      they are not a documented interface.
 
 ## Permissions
 
-- [ ] Outside a build run, non-haiku teammates still get bare Edit and Write (any path). Scope
-      them to the teammate's owned files.
-- [ ] The hook-skip denies (`--disallowedTools`) miss git global-option forms (`-C`, `-c`),
-      wrappers (`sh -c`, `/usr/bin/git`) and combined flags such as `-an`. They need a PreToolUse
-      fence; see "Hook fence and cleanup".
+- [ ] The hook-skip denies (`--disallowedTools`) still miss git global-option forms (`-C`, `-c`),
+      wrappers (`sh -c`, `/usr/bin/git`) and combined flags such as `-an`. The PreToolUse fence
+      (`plugin/hooks/fence.py`) blocks all of those (checked 2026-12-02). Two cases are still
+      exposed, and only the `--disallowedTools` rule applies there: a teammate with no run dir,
+      and a session where the plugin's hooks never run (for example under a managed
+      `allowManagedHooksOnly` policy).
 
 ## Security
 
@@ -59,19 +57,17 @@ Cleanup). What is left:
 - [ ] No test uses a second user, so "a registry dir owned by someone else is refused" is checked
       only by reading `_reg_dir` (`[ -O ]`), not by running it. Needs a second account or root.
 
-## tmux backend
-
-- [ ] `_mux_titles` (`skills/team/scripts/lib/mux.sh`) follows `$TMUX`, so `tmux -L` and `-S` work
-      when the lead runs inside tmux. It still reads teammates as gone when `$TMUX` is unset
-      (a lead that runs outside tmux but opened teammates on a non-default server).
-
 ## Hook fence and cleanup
 
 Reported by tm2-hooks (`feat/hook-spawn`, `feat/hook-fence`); the fence list was probed by tm2-hooks against its tip, not re-checked here.
 
-- [ ] After `close`, `clean <team>` tells its worktrees from a prefixed team's (`foo`, `foo-bar`)
-      only through the other team's registry, so a sibling team that was also closed can lose its
-      committed worktrees (branches stay). Record team ownership somewhere that survives `close`.
+- [ ] On a non-build run the fence still lets a teammate edit sibling worktrees under
+      `.team/worktrees` through its own dir (the project root). Out of scope for v0.2.2.
+- [ ] Worktree dir collision: team `foo` with role `bar-x` and team `foo-bar` with role `x` get
+      the same worktree dir name; the `team-owner` marker keeps the first spawner.
+- [ ] A worktree spawned before v0.2.2 has no `team-owner` marker, so `clean` still tells it from
+      a sibling team's only through the registry; a closed sibling's old worktree stays at risk
+      until it is respawned.
 - [ ] `TEAM_FENCE_ROOTS` is `:`-separated, so a worktree or run path containing `:` splits into
       wrong roots. It fails closed (writes there are denied). Fix only if someone hits it.
 - [ ] The PreToolUse fence (feat/hook-fence @8018736) covers Edit/Write/MultiEdit/NotebookEdit
@@ -86,6 +82,20 @@ Reported by tm2-hooks (`feat/hook-spawn`, `feat/hook-fence`); the fence list was
 - [ ] The fence fails safe, so it also denies some harmless commands: a key-only read such as
       `git config core.hooksPath`, `git commit -m --no-verify` (the flag is only message text),
       and a heredoc whose text mentions `git commit -n`. Accepted for now.
-- [ ] `TEAM_FENCE_ROOTS` holds the whole run dir, so a teammate can edit other teammates'
-      reports, prompts and status files. Narrow it to the teammate's own status and report
-      files plus `tasks.md`.
+
+## Before tag: human checklist
+
+Nothing here can run in CI. Tick each one on a real machine before the `v0.2.2` tag.
+
+- [ ] Run a real team in cmux end to end (spawn, second task for a reused teammate, monitor,
+      finish, close), with the TUI monitor open.
+- [ ] Run a real team in tmux with real `claude` sessions, once on the default server and once
+      on `tmux -L <name>` with the lead's shell outside tmux (`$TMUX` unset): `status` and
+      `close` must find the panes.
+- [ ] Click a card in the TUI monitor under cmux: a click focuses, a double-click opens the
+      detail view, and cmux does not take the click first.
+- [ ] Open the monitor with PyPI blocked (no Textual installed): it falls back to the text
+      monitor after one reason line. Repeat with `UV_DEFAULT_INDEX` pointing at a reachable
+      index: the TUI starts.
+- [ ] Run `team.sh init` and a spawn as a second user on the same machine: the registry dir is
+      private per user, and a dir owned by someone else is refused.

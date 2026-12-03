@@ -64,7 +64,7 @@ printf '#!/usr/bin/env bash\nexit 0\n' > "$W/bin/claude"; chmod +x "$W/bin/claud
 ORIG_PATH=$PATH
 export PATH="$W/bin:$PATH" TMUX_LOG CMUX_LOG
 unset TEAM_MEMBER CMUX_WORKSPACE_ID CMUX_SURFACE_ID
-export TMUX="/tmp/tmux-test,1,0" TMUX_PANE=%0 TEAM_MUX=tmux
+TMUX="$(cd -P "${TMUX_TMPDIR:-/tmp}" && pwd)/tmux-$(id -u)/default,1,0"; export TMUX TMUX_PANE=%0 TEAM_MUX=tmux
 
 mkdir -p "$W/home/.claude/team/roles"
 cat > "$W/home/.claude/settings.json" <<'JSON'
@@ -187,6 +187,44 @@ if [ -n "$REAL_TMUX" ]; then
     || fail "X9: real tmux" "rc=$rc p9=$p9 alive=[$alive] gone=[$gone] o=$o o2=$o2"
 else
   echo "SKIP  X9: tmux not installed"
+fi
+
+# X11: a lead outside tmux ($TMUX unset) still finds teammates opened on a non-default server (-L/-S)
+if [ -n "$REAL_TMUX" ]; then
+  sock="team-test11-$$"
+  env PATH="$RP" "$REAL_TMUX" -L "$sock" new-session -d -s t -x 200 -y 50
+  lead=$("$REAL_TMUX" -L "$sock" display -p -t t '#{pane_id}')
+  spath=$("$REAL_TMUX" -L "$sock" display -p -t t '#{socket_path}')
+  # Spawn from inside that server: $TMUX names its socket, TEAM_TMUX_SOCKET is not set.
+  o=$(cd "$R" && env -u TEAM_TMUX_SOCKET PATH="$RP" TMUX="$spath,1,0" TMUX_PANE="$lead" bash "$TEAM_SH" spawn x11 a "$RUN/prompts/p.md" sonnet 2>&1); rc=$?
+  p11=$(awk '{print $2}' "$(REG x11)" 2>/dev/null)
+  st=$(cd "$R" && env -u TMUX -u TMUX_PANE -u TEAM_TMUX_SOCKET -u TEAM_MUX PATH="$RP" bash "$TEAM_SH" status x11 2>&1)
+  o2=$(cd "$R" && env -u TMUX -u TMUX_PANE -u TEAM_TMUX_SOCKET -u TEAM_MUX PATH="$RP" bash "$TEAM_SH" close x11 2>&1)
+  left=$("$REAL_TMUX" -L "$sock" list-panes -a -F '#{pane_title}' 2>&1 | grep -cx 'x11-a' || true)
+  "$REAL_TMUX" -L "$sock" kill-server 2>/dev/null || true
+  { [ $rc = 0 ] && [ "$left" = 0 ] && grep -q 'closed' <<<"$o2" && ! grep -qi 'gone' <<<"$st"; } \
+    && pass "X11: lead outside tmux: status sees and close removes a teammate on a non-default server" \
+    || fail "X11: non-default server" "rc=$rc p11=$p11 left=[$left] st=[$st] o2=[$o2] o=[$o]"
+else
+  echo "SKIP  X11: tmux not installed"
+fi
+
+# X13: a teammate on the DEFAULT server keeps a bare pane ref. tmux itself is the oracle for the
+# socket path: it resolves symlinks (macOS /var -> /private/var), so an unresolved compare would tag it.
+if [ -n "$REAL_TMUX" ]; then
+  tt="$W/tt"; mkdir -m 700 "$tt"
+  env -u TMUX PATH="$RP" TMUX_TMPDIR="$tt" "$REAL_TMUX" new-session -d -s t -x 200 -y 50
+  lead=$(env -u TMUX TMUX_TMPDIR="$tt" "$REAL_TMUX" display -p -t t '#{pane_id}')
+  spath=$(env -u TMUX TMUX_TMPDIR="$tt" "$REAL_TMUX" display -p -t t '#{socket_path}')
+  o=$(cd "$R" && env -u TEAM_TMUX_SOCKET PATH="$RP" TMUX_TMPDIR="$tt" TMUX="$spath,1,0" TMUX_PANE="$lead" bash "$TEAM_SH" spawn x13 a "$RUN/prompts/p.md" sonnet 2>&1); rc=$?
+  p13=$(awk '{print $2}' "$(REG x13)" 2>/dev/null)
+  (cd "$R" && env -u TEAM_TMUX_SOCKET PATH="$RP" TMUX_TMPDIR="$tt" TMUX="$spath,1,0" TMUX_PANE="$lead" bash "$TEAM_SH" close x13 >/dev/null 2>&1)
+  env -u TMUX TMUX_TMPDIR="$tt" "$REAL_TMUX" kill-server 2>/dev/null || true
+  { [ $rc = 0 ] && [[ $p13 =~ ^%[0-9]+$ ]]; } \
+    && pass "X13: real tmux: a teammate on the default server is recorded as a bare pane id" \
+    || fail "X13: default-server ref" "rc=$rc p13=[$p13] spath=$spath o=$o"
+else
+  echo "SKIP  X13: tmux not installed"
 fi
 
 echo; echo "tmux: $passes passed, $fails failed"

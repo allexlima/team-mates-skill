@@ -1,7 +1,11 @@
 """PreToolUse fence for /team teammates (active only when TEAM_FENCE_ROOTS is set).
 
-- Edit/Write/MultiEdit/NotebookEdit: deny a path outside TEAM_FENCE_ROOTS (':'-separated:
-  the teammate worktree, its run dir and its scratch dir). ~/.claude stays denied.
+- Edit/Write/MultiEdit/NotebookEdit: deny a path outside TEAM_FENCE_ROOTS (':'-separated absolute
+  paths). A plain entry is a directory (the teammate's worktree or dir, its scratch dir), `=path` is
+  one exact file (its report, status file, tasks.md) and `-path` a subtree denied even inside a
+  directory entry (the run dir) unless the path is an exact-file entry. Fail closed: relative entries
+  are dropped, an exact entry grants only that file (not a dir, not a symlink's target), and a set
+  value with no usable entry denies every edit. ~/.claude stays denied.
 - Bash: deny git commands that skip hooks: the no-verify flag (or commit -n), and config
   keys core.hooksPath, alias.* and include*/includeIf.* set via -c, --config-env or a
   `git config` write; also GIT_CONFIG, GIT_CONFIG_GLOBAL and GIT_CONFIG_SYSTEM (a whole
@@ -175,9 +179,18 @@ def check_command(cmd, depth=0):
     return None
 
 
-roots = [os.path.realpath(r) for r in os.environ.get("TEAM_FENCE_ROOTS", "").split(":") if r]
-if not roots:
+spec = os.environ.get("TEAM_FENCE_ROOTS", "")
+if not spec:
     sys.exit(0)
+roots, files, excluded = [], [], []
+for e in spec.split(":"):
+    kind, p = (e[0], e[1:]) if e[:1] in ("=", "-") else ("", e)
+    if not os.path.isabs(p):
+        continue
+    if kind == "=":  # resolve the parent only: a symlinked file must not grant its target
+        files.append(os.path.join(os.path.realpath(os.path.dirname(p)), os.path.basename(p)))
+    else:
+        (excluded if kind == "-" else roots).append(os.path.realpath(p))
 try:
     data = json.load(sys.stdin)
 except ValueError:
@@ -199,5 +212,34 @@ if not isinstance(path, str) or not path:
 if not os.path.isabs(path):
     path = os.path.join(data.get("cwd") or os.getcwd(), path)
 real = os.path.realpath(path)  # resolves '..' and symlinked dirs or files
-if not any(real == r or real.startswith(r.rstrip(os.sep) + os.sep) for r in roots):
+
+
+def under(r):
+    return real == r or real.startswith(r.rstrip(os.sep) + os.sep)
+
+
+if real in files and not os.path.isdir(real):
+    sys.exit(0)
+def inode(p):
+    try:
+        st = os.stat(p)
+        return st.st_dev, st.st_ino
+    except OSError:
+        return None
+
+
+def in_excluded():  # by identity, not spelling: a case-insensitive FS must not skip the exclusion
+    ids = set(filter(None, map(inode, excluded)))
+    p = real
+    while True:
+        if inode(p) in ids:
+            return True
+        if os.path.dirname(p) == p:
+            return any(map(under, excluded))
+        p = os.path.dirname(p)
+
+
+if in_excluded():
+    deny("in the run dir this teammate may edit only its own report, status file and tasks.md")
+if not any(map(under, roots)):
     deny("this teammate may edit only its worktree and run files")
