@@ -3,7 +3,8 @@
 - Edit/Write/MultiEdit/NotebookEdit: deny a path outside TEAM_FENCE_ROOTS (':'-separated absolute
   paths). A plain entry is a directory (the teammate's worktree or dir, its scratch dir), `=path` is
   one exact file (its report, status file, tasks.md) and `-path` a subtree denied even inside a
-  directory entry (the run dir) unless the path is an exact-file entry. Fail closed: relative entries
+  directory entry (the run dir, .team/worktrees) unless the path is an exact-file entry or lies under
+  a directory entry nested inside that subtree (the teammate's own worktree). Fail closed: relative entries
   are dropped, an exact entry grants only that file (not a dir, not a symlink's target), and a set
   value with no usable entry denies every edit. ~/.claude stays denied.
 - Bash: deny git commands that skip hooks: the no-verify flag (or commit -n), and config
@@ -233,13 +234,19 @@ def in_excluded():  # by identity, not spelling: a case-insensitive FS must not 
     p = real
     while True:
         if inode(p) in ids:
-            return True
+            return not nested_root(p)
         if os.path.dirname(p) == p:
-            return any(map(under, excluded))
+            hit = [x for x in excluded if under(x)]
+            return bool(hit) and not any(nested_root(x) for x in hit)
         p = os.path.dirname(p)
 
 
+def nested_root(x):
+    """True if a dir root lies inside excluded dir x and holds the path (own worktree under .team/worktrees)."""
+    return any(r != x and r.startswith(x.rstrip(os.sep) + os.sep) and under(r) for r in roots)
+
+
 if in_excluded():
-    deny("in the run dir this teammate may edit only its own report, status file and tasks.md")
+    deny("in the run dir this teammate may edit only its own report, status file and tasks.md, and not other teammates' worktrees")
 if not any(map(under, roots)):
     deny("this teammate may edit only its worktree and run files")

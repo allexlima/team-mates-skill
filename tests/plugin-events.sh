@@ -110,6 +110,15 @@ fi
 check "fence: dir root outside exclusion still allowed" '[ "$(fence "$R3" "{\"file_path\":\"$W/wt/sub/a.txt\"}")" = allow ]'
 check "fence: exact root that is a dir grants nothing" '[ "$(fence "=$W/run" "{\"file_path\":\"$W/run/x.md\"}")" = deny ]'
 check "fence: exact root symlinked elsewhere denied" '[ "$(fence "=$W/run/link.md" "{\"file_path\":\"$W/run/link.md\"}")" = deny ]'
+# Sibling worktrees: on a non-build run the dir root is the project root, which holds .team/worktrees.
+# An exclusion of that dir must deny other teammates' worktrees but not a root nested inside it (own worktree).
+mkdir -p "$W/proj/.team/worktrees/me" "$W/proj/.team/worktrees/other"
+R4="$W/proj:-$W/proj/.team/worktrees"
+check "fence: sibling worktree under excluded dir denied" '[ "$(fence "$R4" "{\"file_path\":\"$W/proj/.team/worktrees/other/a.txt\"}")" = deny ]'
+check "fence: project file outside the worktrees dir still allowed" '[ "$(fence "$R4" "{\"file_path\":\"$W/proj/src.txt\"}")" = allow ]'
+R5="$R4:$W/proj/.team/worktrees/me"
+check "fence: own worktree nested in the excluded dir allowed" '[ "$(fence "$R5" "{\"file_path\":\"$W/proj/.team/worktrees/me/a.txt\"}")" = allow ]'
+check "fence: sibling denied when own worktree is a root too" '[ "$(fence "$R5" "{\"file_path\":\"$W/proj/.team/worktrees/other/a.txt\"}")" = deny ]'
 check "fence: set but no usable root denies" '[ "$(fence "rel/x:=rel/y" "{\"file_path\":\"$W/wt/sub/a.txt\"}")" = deny ]'
 check "fence: non-object payload = allow" '[ "$(printf "[]" | TEAM_FENCE_ROOTS="$R2" python3 -I "$F"; echo "rc=$?")" = "rc=0" ]'
 
