@@ -61,7 +61,7 @@ admins, 0 approvals.
    version in the PR that releases it.
 
 CI (`.github/workflows/ci.yml`) runs the gate set below on macOS and Ubuntu,
-except `facts-lint`: it reads the git-ignored `.team/facts.md`, so it is local-only. Change the list here and in the workflow in the same commit.
+except `facts-lint`: it reads the git-ignored `.team/facts.md`, so it is local-only. Change the list here, in the workflow and in `.no-mistakes.yaml` (the gate's test command) in the same commit.
 
 ## The full gate set
 
