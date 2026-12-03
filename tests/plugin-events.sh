@@ -71,7 +71,7 @@ for e,gs in h.items():
     for c in g["hooks"]:
       if "fence.py" in c["command"]:
         assert e=="PreToolUse" and g["matcher"]=="Edit|Write|MultiEdit|NotebookEdit|Bash", g; continue
-      if "codegraph_hint.py" in c["command"]:
+      if "codegraph_hint.sh" in c["command"]:
         assert e=="PreToolUse" and g["matcher"]=="Read|Grep|Glob|Bash|mcp__.*codegraph.*", g; continue
       assert c["command"]==f"\"${{CLAUDE_PLUGIN_ROOT}}/hooks/event.sh\" {e}", c
 PY'
@@ -345,8 +345,24 @@ o=$(printf '{"cwd":"%s","tool_name":"Read","tool_input":{"file_path":"%s/src/app
 check "codegraph hint: codegraph not on PATH silent" '[ -z "$o" ]'
 o=$(printf '{"cwd":"%s","tool_name":"Read","tool_input":{"file_path":"%s/src/app.py"}}' "$W/cg/proj" "$W/cg/proj" | env -u TEAM_SCRATCH PATH="$W/cg/bin:$PATH" python3 -I "$G")
 check "codegraph hint: no TEAM_SCRATCH silent" '[ -z "$o" ]'
+for bad in '{"tool_name":5,"cwd":"/x"}' '{"tool_name":"Read","cwd":5}' '{"tool_name":"Read","tool_input":null}'; do
+  rc=0; printf '%s' "$bad" | PATH="$W/cg/bin:$PATH" TEAM_SCRATCH="$W/cg/scratch" python3 -I "$G" >"$W/cg/o" 2>"$W/cg/e" || rc=$?
+  check "codegraph hint: odd payload $bad exits 0 quietly" '[ $rc = 0 ] && [ ! -s "$W/cg/e" ]'
+done
+rm -f "$W/cg/scratch"/cg-*
 printf '[]' | PATH="$W/cg/bin:$PATH" TEAM_SCRATCH="$W/cg/scratch" python3 -I "$G"
 check "codegraph hint: non-object payload exits 0" '[ $? = 0 ]'
+GS="$P/hooks/codegraph_hint.sh"
+wrap() { # $1 process cwd -> hook stdout via the sh fast path
+  printf '{"cwd":"%s","tool_name":"Read","tool_input":{"file_path":"%s/src/app.py"}}' "$W/cg/proj" "$W/cg/proj" \
+    | (cd "$1" && PATH="$W/cg/bin:$PATH" TEAM_SCRATCH="$W/cg/scratch" sh "$GS"); }
+rm -f "$W/cg/scratch"/cg-*
+check "codegraph wrapper: index in cwd reminds" '[ -n "$(wrap "$W/cg/proj")" ]'
+rm -f "$W/cg/scratch"/cg-count
+check "codegraph wrapper: no .codegraph in cwd exits silently before python" '[ -z "$(wrap "$W/cg/noidx")" ]'
+: > "$W/cg/scratch/cg-used"
+check "codegraph wrapper: silent once the session used codegraph" '[ -z "$(wrap "$W/cg/proj")" ]'
+rm -f "$W/cg/scratch"/cg-*
 t0=$(python3 -I -c 'import time;print(time.time())')
 for _ in 1 2 3 4 5; do hint Read "{\"file_path\":\"$W/cg/proj/src/app.py\"}" >/dev/null; done
 t1=$(python3 -I -c 'import time;print(time.time())')

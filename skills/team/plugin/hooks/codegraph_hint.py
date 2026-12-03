@@ -21,6 +21,13 @@ MSG = ("/team: codegraph indexes this code. Before Read/Grep/Glob run `codegraph
 
 
 def main():
+    try:
+        run()
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass  # a reminder is never worth a failed hook
+
+
+def run():
     scratch = os.environ.get("TEAM_SCRATCH", "")
     if not scratch or not os.path.isdir(scratch):
         return
@@ -30,7 +37,9 @@ def main():
         return
     if not isinstance(data, dict):
         return
-    tool = data.get("tool_name") or ""
+    tool, cwd = data.get("tool_name") or "", data.get("cwd") or os.getcwd()
+    if not isinstance(tool, str) or not isinstance(cwd, str):
+        return
     ti = data.get("tool_input") if isinstance(data.get("tool_input"), dict) else {}
     used = os.path.join(scratch, "cg-used")
     if "codegraph" in tool.lower() or (tool == "Bash" and re.match(r"\s*codegraph(\s|$)", str(ti.get("command") or ""))):
@@ -38,7 +47,6 @@ def main():
         return
     if tool not in ("Read", "Grep", "Glob") or os.path.exists(used) or not shutil.which("codegraph"):
         return
-    cwd = data.get("cwd") or os.getcwd()
     db = os.path.join(cwd, ".codegraph", "codegraph.db")
     if not os.path.isfile(db):
         return
@@ -47,7 +55,7 @@ def main():
     if not isinstance(target, str):
         return
     rel = os.path.relpath(os.path.join(cwd, target), cwd)
-    pat = ti.get("glob") or ti.get("pattern") if tool != "Read" else None
+    pat = ti.get("pattern") if tool == "Glob" else ti.get("glob") if tool == "Grep" else None
     ext = os.path.splitext(pat)[1] if isinstance(pat, str) and re.search(r"\.\w+$", pat) else ""
     if ext and not any(f.endswith(ext) for f in files):
         return
@@ -80,7 +88,9 @@ def indexed(cwd, db, scratch):
     except (OSError, subprocess.SubprocessError):
         return set()
     files = {ln.strip() for ln in out.splitlines() if ln.startswith("  ") and ln.strip()}
-    open(cache, "w").write(stamp + "\n" + "\n".join(sorted(files)))
+    tmp = "%s.%d" % (cache, os.getpid())
+    open(tmp, "w").write(stamp + "\n" + "\n".join(sorted(files)))
+    os.replace(tmp, cache)  # atomic: a concurrent hook never reads a half-written list
     return files
 
 
