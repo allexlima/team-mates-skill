@@ -380,6 +380,30 @@ TREE="surface:43	$T-w"; out=$(fin w); rc=$?
   && pass "F33: a teammate reused for a second task finishes against its spawn baseline" \
   || fail "F33: reused teammate finish" "rc=$rc out=$out"
 
+# ═══ F40 / F40b: finish removes a merged --worktree teammate's worktree + branch; an OPEN PR keeps both ═══
+# merged_wt <name> <gh state>: main + dev in $R, bare origin (HEAD main), teammate branch merged into dev and pushed
+merged_wt() {
+  fixture "$1"; local o="$W/$1-origin.git"; B="team/$T-w"
+  _git -C "$R" branch -M main; _git -C "$R" branch dev
+  git init -q --bare "$o"; _git -C "$R" remote add origin "$o"
+  _git -C "$R" push -q origin main dev; _git -C "$R" remote set-head origin main
+  WT="$R/.team/worktrees/$T-w"; _git -C "$R" worktree add -q -b "$B" "$WT" HEAD
+  WT=$(cd "$WT" && pwd -P); echo x > "$WT/f.txt"; _git -C "$WT" add f.txt; _git -C "$WT" commit -q -m work
+  _git -C "$R" checkout -q dev; _git -C "$R" merge -q --no-ff "$B" -m merge; _git -C "$R" checkout -q main
+  _git -C "$R" push -q origin dev
+  mkdir -p "$W/gh-$2"; printf '#!/usr/bin/env bash\nfor a in "$@"; do case $a in -q|--jq) echo "%s dev"; exit 0;; esac; done\n' "$2" > "$W/gh-$2/gh"
+  chmod +x "$W/gh-$2/gh"
+  row surface:60 w live "$SID" "$WT"; report w; tick w; TREE="surface:60	$T-w"
+}
+merged_wt f12 MERGED; out=$(PATH="$W/gh-MERGED:$PATH" fin w); rc=$?
+{ [ $rc = 0 ] && [ ! -d "$WT" ] && ! git -C "$R" rev-parse -q --verify "refs/heads/$B" >/dev/null; } \
+  && pass "F40: finish removes a merged --worktree teammate's worktree and branch" \
+  || fail "F40: merged worktree cleanup" "rc=$rc out=$out"
+merged_wt f12b OPEN; out=$(PATH="$W/gh-OPEN:$PATH" fin w); rc=$?
+{ [ $rc = 0 ] && [ -d "$WT" ] && git -C "$R" rev-parse -q --verify "refs/heads/$B" >/dev/null; } \
+  && pass "F40b: finish keeps the worktree and branch while the PR is OPEN" \
+  || fail "F40b: open PR kept" "rc=$rc out=$out"
+
 echo; echo "team-finish: $passes passed, $fails failed"
 [ "$fails" = 0 ] || exit 1
 echo "all passed ($passes cases)"
