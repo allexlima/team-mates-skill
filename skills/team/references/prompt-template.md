@@ -29,5 +29,5 @@ FINDINGS: numbered, each with evidence (file:line, command output, or source)
 CONFIDENCE: high/medium/low per finding
 STALE FACTS: facts.md entries contradicted, with evidence (or "none")
 OPEN QUESTIONS: what you couldn't verify
-PARALLELISM: how many subagents you dispatched and for what (or why the work was not splittable)
+PARALLELISM: how many subagents you dispatched (2 or more) and for what, or `serial: <why>` when the work was not splittable
 ```
