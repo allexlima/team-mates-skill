@@ -1319,6 +1319,26 @@ _disallow_of() {
   case "$(ls -ld "$run/events") $(ls -ld "$scr")" in drwx------*" "drwx------*) pass "T28b: events and scratch dirs are 0700" ;;
     *) fail "T28b: events and scratch dirs are 0700" "$(ls -ld "$run/events" "$scr" 2>&1)" ;; esac
 
+  # A --worktree teammate: its own worktree stays editable, a sibling worktree does not.
+  TMW="t28w$$"; _reset_logs
+  (cd "$R" && bash "$TEAM_SH" spawn --worktree "$TMW" worker "$pf" sonnet) >/dev/null 2>&1 || true
+  rm -f "$TEAM_REG_DIR/team-$TMW.tabs"
+  wline=$(grep -- '--plugin-dir=' "$CMUX_LOG" || true)
+  wfr=$(grep -oE "TEAM_FENCE_ROOTS='[^']*'" <<<"$wline" | head -1 | sed "s/^TEAM_FENCE_ROOTS='//; s/'\$//")
+  case $wfr in "$croot/.team/worktrees/$TMW-worker:"*) pass "T28b: --worktree fence root is its worktree" ;;
+    *) fail "T28b: --worktree fence root is its worktree" "${wfr:-(none)}" ;; esac
+  case $wfr in *":-$croot/.team/worktrees"|*":-$croot/.team/worktrees:"*) fail "T28b: --worktree roots exclude no worktrees dir" "$wfr" ;;
+    *) pass "T28b: --worktree roots exclude no worktrees dir" ;; esac
+  own="$croot/.team/worktrees/$TMW-worker"; sib="$croot/.team/worktrees/other-worker"; mkdir -p "$sib"
+  wfence() { printf '{"cwd":"%s","tool_name":"Edit","tool_input":{"file_path":"%s"}}' "$own" "$2" \
+      | TEAM_FENCE_ROOTS="$1" python3 -I "$plug/hooks/fence.py"; }
+  [ -z "$(wfence "$wfr" "$own/x.py")" ] && pass "T28b: --worktree edit in own worktree allowed" \
+    || fail "T28b: --worktree edit in own worktree allowed" "$(wfence "$wfr" "$own/x.py")"
+  case $(wfence "$wfr" "$sib/x.py") in *'"deny"'*) pass "T28b: --worktree edit in sibling worktree denied" ;;
+    *) fail "T28b: --worktree edit in sibling worktree denied" "$(wfence "$wfr" "$sib/x.py")" ;; esac
+  case $(wfence "$fr" "$sib/x.py") in *'"deny"'*) pass "T28b: plain spawn edit in a worktree denied" ;;
+    *) fail "T28b: plain spawn edit in a worktree denied" "$(wfence "$fr" "$sib/x.py")" ;; esac
+
   # A symlinked events dir is refused before any pane opens.
   R2="$W/t28b2"; _mkgit "$R2"; run2="$R2/.team/runs/r1"; mkdir -p "$run2/prompts" "$W/t28b-elsewhere"
   ln -s "$W/t28b-elsewhere" "$run2/events"; printf 'prompt\n' > "$run2/prompts/worker.md"
