@@ -22,7 +22,8 @@ the slowest teammate sets the pace for the whole team.
   Report what you parallelised on the PARALLELISM line, so the lead can see it happened.
   Start the line with the number, as in `PARALLELISM: 3 subagents, ...`. A report whose latest
   PARALLELISM line shows fewer than 2 subagents is refused
-  unless it carries `serial: <why>`, such as `serial: one dependent chain`.
+  unless it carries `serial:` followed by a reason, such as `serial: one dependent chain`. A
+  bare `serial:` and `nonserial:` do not count.
 - **Cap at 4 concurrent subagents per dispatch.** Dispatch at most 4 agents in a single
   message. A 5th concurrent Agent call fails at launch with "Concurrent subagent limit
   reached"; it never runs. Dispatch in batches of 4, wait for all 4 to return, then

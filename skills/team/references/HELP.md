@@ -361,17 +361,19 @@ A bad dir (not a real directory you own with mode 700, or a symlink) exits 3 wit
   survives `close`, so `clean foo` keeps `foo-bar`'s worktrees (it prints `kept <wt> (team foo-bar's)`).
   Worktrees spawned before v0.2.2 have no record and still follow the registry rule. A worktree
   whose teammate is still live stays, branch included (`kept <wt> (its teammate is live)`).
-- Branch cleanup is the default. After `clean` removes a worktree, or `finish` closes a
-  `--worktree` teammate, the branch is deleted locally, on the no-mistakes gate and on
-  `origin` once it counts as merged: `git cherry` finds no commit missing from the
-  integration branch, per commit or as a whole branch, so a squash merge counts. With `gh`,
-  the integration branch is the PR's base once `gh pr view` says MERGED. Otherwise it is the
-  branch `origin/HEAD` points to. Without `gh` that is always the case, and an open PR
-  goes unseen. Always kept, with a `kept branch <b> (<why>)` line: `main`, `master`, `dev`,
-  the `origin/HEAD` branch, the integration branch, the main checkout's current branch, the
-  branch of an open PR, and any branch with commits the integration branch lacks. A branch
-  merged only into `dev` is kept when there is no `gh`. A later `--resume` of a removed
-  teammate is refused (its session directory is gone).
+- Branch cleanup is the default. `team.sh clean` removes the team's clean worktrees, then
+  deletes each one's branch once it is merged. Merged means the integration branch holds the
+  branch, or merging it in leaves the integration tree unchanged (a squash merge counts;
+  that check needs git 2.38 or newer, and on older git the branch is kept). The branch must
+  also have a commit of its own, so a review-only branch with none is kept. With `gh`, the
+  integration branch is the PR's base once `gh pr view` says MERGED. Otherwise it is the
+  branch `origin/HEAD` points to; without `gh` that is always the case, and an open PR goes
+  unseen. The copies on the no-mistakes gate and on `origin` go too, each only if its own
+  tip passes the same test, and the `origin` delete uses a lease. Always kept, with a
+  `kept branch <b> (<why>)` line: `main`, `master`, `dev`, the `origin/HEAD` branch, the
+  integration branch, the main checkout's current branch, the branch of an open PR, and any
+  branch with a change the integration branch lacks. `finish` never removes a worktree or
+  deletes a branch, because `spawn --resume` needs the worktree.
 - Two teams cannot take the same worktree name. A title is `<team>-<role>`, so team `foo`
   with role `bar-x` and team `foo-bar` with role `x` both mean `foo-bar-x`. The first team
   keeps the name; the second spawn exits 2 with `<title> is already team <other>'s teammate
