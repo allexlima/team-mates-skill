@@ -1305,9 +1305,11 @@ _disallow_of() {
   case $line in *--settings*) fail "T28b: spawn adds no --settings" "$line" ;; *) pass "T28b: spawn adds no --settings" ;; esac
   case $line in *"TEAM_EVENTS_FILE=$run/events/worker.jsonl "*) pass "T28b: TEAM_EVENTS_FILE in the run dir" ;;
     *) fail "T28b: TEAM_EVENTS_FILE in the run dir" "$line" ;; esac
-  fr="$R:$scr:-$run:=$run/reports/worker.md:=$run/status/worker.txt:=$run/tasks.md"
-  case $line in *"TEAM_FENCE_ROOTS='$fr' "*) pass "T28b: fence roots = dir, scratch, run dir only its own files" ;;
-    *) fail "T28b: fence roots = dir, scratch, run dir only its own files" "want $fr in: $line" ;; esac
+  # T5b: sibling worktrees (<root>/.team/worktrees, the main checkout's spelling) are excluded.
+  croot=$(git -C "$R" worktree list --porcelain | sed -n '1s/^worktree //p')
+  fr="$R:$scr:-$run:=$run/reports/worker.md:=$run/status/worker.txt:=$run/tasks.md:-$croot/.team/worktrees"
+  case $line in *"TEAM_FENCE_ROOTS='$fr' "*) pass "T28b: fence roots = dir, scratch, run dir only its own files, no sibling worktrees" ;;
+    *) fail "T28b: fence roots = dir, scratch, run dir only its own files, no sibling worktrees" "want $fr in: $line" ;; esac
   # tmux runs the launch command in the user's shell; zsh expands a bare `:=word` in an assignment.
   asg=$(grep -oE "TEAM_FENCE_ROOTS='[^']*'" <<<"$line" | head -1)
   if command -v zsh >/dev/null 2>&1; then
