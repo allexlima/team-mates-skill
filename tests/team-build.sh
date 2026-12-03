@@ -1669,6 +1669,44 @@ _br_has() { git -C "$1" rev-parse -q --verify "refs/heads/$BR" >/dev/null; }
     || fail "br-10: live teammate kept" "wt=$([ -d "$wt" ] || echo gone) out=$out"
   rm -rf "$TEAM_REG_DIR/team-$TM"*
 }
+# br-11: after a squash merge, a commit that only re-indents code (meaningful in Python) keeps the branch.
+{
+  _br_setup br11; printf 'def f():\n    x = 2\n' > "$wt/f.py"; _git -C "$wt" add f.py; _git -C "$wt" commit -q -m "feat: f.py"
+  _git -C "$R" checkout -q dev; _git -C "$R" merge -q --squash "$BR"; _git -C "$R" commit -q -m "feat: f (#1)"
+  _git -C "$R" checkout -q main; _git -C "$R" push -q origin dev
+  printf 'def f():\n  x = 2\n' > "$wt/f.py"; _git -C "$wt" commit -q -am "style: re-indent"; _br_push
+  out=$(cd "$R" && PATH="$W/ghbin:$PATH" GH_PR_STATE=MERGED GH_PR_BASE=dev bash "$TEAM_SH" clean "$TM" 2>&1) || true
+  _br_has "$R" && _br_has "$W/br11-origin.git" && _br_has "$W/br11-nm.git" \
+    && pass "br-11: a whitespace-only commit after a squash merge keeps the branch" \
+    || fail "br-11: re-indent after squash kept" "local=$(_br_has "$R" || echo gone) out=$out"
+  rm -rf "$TEAM_REG_DIR/team-$TM"*
+}
+# br-12: when git cannot run merge-tree (older than 2.38), a squash-merged branch is kept (fail closed).
+{
+  _br_setup br12
+  _git -C "$R" checkout -q dev; _git -C "$R" merge -q --squash "$BR"; _git -C "$R" commit -q -m "feat: f (#1)"
+  _git -C "$R" checkout -q main; _git -C "$R" push -q origin dev; _br_push
+  rg=$(command -v git); mkdir -p "$W/oldgit"
+  printf '#!/usr/bin/env bash\nfor a; do [ "$a" = merge-tree ] && { echo "git: merge-tree --write-tree unsupported" >&2; exit 129; }; done\nexec %q "$@"\n' "$rg" > "$W/oldgit/git"
+  chmod +x "$W/oldgit/git"
+  out=$(cd "$R" && PATH="$W/oldgit:$W/ghbin:$PATH" GH_PR_STATE=MERGED GH_PR_BASE=dev bash "$TEAM_SH" clean "$TM" 2>&1) || true
+  _br_has "$R" && _br_has "$W/br12-origin.git" \
+    && pass "br-12: without a working merge-tree a squash-merged branch is kept" \
+    || fail "br-12: merge-tree failure fails closed" "local=$(_br_has "$R" || echo gone) out=$out"
+  rm -rf "$TEAM_REG_DIR/team-$TM"*
+}
+# br-13: a finished teammate's branch with no commit of its own (a review-only teammate) is kept.
+{
+  R="$W/br13"; _mkgit "$R"; pf="$R/p.md"; printf 'prompt\n' > "$pf"; TM="br13$$"
+  _git -C "$R" branch -M main; git init -q --bare "$W/br13-origin.git"; _git -C "$R" remote add origin "$W/br13-origin.git"
+  _git -C "$R" push -q origin main; _git -C "$R" fetch -q origin; _git -C "$R" remote set-head origin main >/dev/null
+  (cd "$R" && bash "$TEAM_SH" spawn --worktree "$TM" r "$pf" sonnet) >/dev/null 2>&1 || true
+  rm -f "$TEAM_REG_DIR/team-$TM.tabs"; BR="team/$TM-r"
+  out=$(cd "$R" && PATH="$NOGH_PATH" bash "$TEAM_SH" clean "$TM" 2>&1) || true
+  _br_has "$R" && pass "br-13: clean keeps a branch with no commit of its own" \
+    || fail "br-13: 0-commit branch kept" "out=$out"
+  rm -rf "$TEAM_REG_DIR/team-$TM"*
+}
 # br-7: a squash-merged PR (new commit on dev, same content): deleted like a merged one.
 {
   _br_setup br7

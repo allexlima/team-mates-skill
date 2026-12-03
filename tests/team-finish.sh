@@ -400,13 +400,19 @@ par f41d 'PARALLELISM: two subagents (tests, review)'
 par f41e 'PARALLELISM: T1 used 1 subagent'
 { [ $rc = 2 ]; } \
   && pass "F41e: a task id (T1) is not read as the count" || fail "F41e: T1 not a count" "rc=$rc out=$out"
+par f41g 'PARALLELISM: none, serial:'
+{ [ $rc = 2 ]; } \
+  && pass "F41g: a bare 'serial:' with no reason is refused" || fail "F41g: bare serial refused" "rc=$rc out=$out"
+par f41h 'PARALLELISM: none, nonserial: x'
+{ [ $rc = 2 ]; } \
+  && pass "F41h: 'nonserial:' is not 'serial:'" || fail "F41h: nonserial refused" "rc=$rc out=$out"
 fixture f41f; row surface:62 w; tick w
 printf '# Report\n## T1\nPARALLELISM: 3 subagents\n## T2\nPARALLELISM: 1 subagent\n' > "$RUN/reports/w.md"
 TREE="surface:62	$T-w"; out=$(fin w); rc=$?
 { [ $rc = 2 ]; } \
   && pass "F41f: only the latest PARALLELISM: line counts" || fail "F41f: latest line" "rc=$rc out=$out"
 
-# ═══ F40 / F40b: finish removes a merged --worktree teammate's worktree + branch; an OPEN PR keeps both ═══
+# ═══ F40 / F40b: finish never removes a --worktree teammate's worktree or branch (merged or not), so --resume works ═══
 # merged_wt <name> <gh state>: main + dev in $R, bare origin (HEAD main), teammate branch merged into dev and pushed
 merged_wt() {
   fixture "$1"; local o="$W/$1-origin.git"; B="team/$T-w"
@@ -422,9 +428,9 @@ merged_wt() {
   row surface:60 w live "$SID" "$WT"; report w; tick w; TREE="surface:60	$T-w"
 }
 merged_wt f12 MERGED; out=$(PATH="$W/gh-MERGED:$PATH" fin w); rc=$?
-{ [ $rc = 0 ] && [ ! -d "$WT" ] && ! git -C "$R" rev-parse -q --verify "refs/heads/$B" >/dev/null; } \
-  && pass "F40: finish removes a merged --worktree teammate's worktree and branch" \
-  || fail "F40: merged worktree cleanup" "rc=$rc out=$out"
+{ [ $rc = 0 ] && [ -d "$WT" ] && git -C "$R" rev-parse -q --verify "refs/heads/$B" >/dev/null; } \
+  && pass "F40: finish keeps a merged --worktree teammate's worktree and branch (its --resume cwd)" \
+  || fail "F40: merged worktree kept at finish" "rc=$rc out=$out"
 merged_wt f12b OPEN; out=$(PATH="$W/gh-OPEN:$PATH" fin w); rc=$?
 { [ $rc = 0 ] && [ -d "$WT" ] && git -C "$R" rev-parse -q --verify "refs/heads/$B" >/dev/null; } \
   && pass "F40b: finish keeps the worktree and branch while the PR is OPEN" \

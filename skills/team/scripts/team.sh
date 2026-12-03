@@ -25,22 +25,23 @@
 #   team.sh clean <team>  -> removes the team's worktrees that have no uncommitted changes (a worktree belongs to
 #                            the team spawn recorded in its git admin dir, which survives close) and deletes each
 #                            removed worktree's branch once merged: locally, on the no-mistakes gate and on origin.
-#                            Merged = gh reports its PR MERGED (else the integration branch is origin/HEAD) and
-#                            `git cherry` finds no commit missing from the integration branch (a squash merge
-#                            counts). Kept: main, master, dev, origin/HEAD, the integration branch, the checked-out
-#                            branch, an OPEN PR's branch, any branch with commits the integration branch lacks.
+#                            Merged = the integration branch (the PR's base when gh reports it MERGED, else
+#                            origin/HEAD) holds the branch, or merging it in leaves its tree unchanged (a squash
+#                            merge counts; needs git 2.38+, else kept), and the branch has a commit of its own.
+#                            Each remote copy goes only if its own tip passes the same test (origin: with a lease).
+#                            Kept: main, master, dev, origin/HEAD, the integration branch, the checked-out branch,
+#                            an OPEN PR's branch, any branch with a change the integration branch lacks.
 #                            A worktree whose teammate is live is kept, with its branch.
 #                            Also removes its finished teammates' scratch dirs, system prompts and unrun launchers in the registry dir
 #   team.sh finish <team> <role> -> after the lead received a teammate's report: mark its row finished (session id
 #                                  and cwd kept), then close its pane. exit 2 refused, nothing changed: the report did
 #                                  not grow since spawn or gained no new PARALLELISM: line, its latest PARALLELISM:
 #                                  line names fewer than 2 subagents (first whole number on it, digits or one..ten)
-#                                  and has no `serial: <why>`, tasks.md lacks
+#                                  and has no `serial: <reason>` (serial: as a word, then text), tasks.md lacks
 #                                  "- [x] <team>-<role>:" (or, for backlog lines "- [ ] T<n> <team>-<role>: ...",
 #                                  one is still open), or its --worktree has uncommitted changes; exit 3 not
-#                                  recorded; exit 1 the close failed (row stays finished; re-run to retry). Once the
-#                                  pane is closed, a --worktree teammate whose branch is merged (as for clean) has its
-#                                  worktree removed and its branch deleted the same way
+#                                  recorded; exit 1 the close failed (row stays finished; re-run to retry). finish never
+#                                  removes a worktree or deletes a branch (`spawn --resume` needs the cwd); clean does
 #   team.sh show <team> <role>  -> bring a teammate's pane to the front and focus it (a --tabs teammate is first
 #                                  moved out of your pane into its own); exit 3 finished, gone or not recorded,
 #                                  exit 1 cmux could not resolve its pane (it may still be running)
@@ -193,13 +194,13 @@ _secret_lines() { sed -E 's/(^|[^A-Za-z0-9._%+-])git@/\1git /g' | grep -nEi -- "
 # pipeline fail, and it falls back to $PWD.
 _root() { git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p' || pwd; }
 
-# A teammate branch is merged when nothing in it is missing from its integration branch: the PR's
-# base when `gh` reports the PR MERGED, else the default branch (origin/HEAD). `git cherry` decides,
-# per commit or, for a squash merge, for the branch's change as a whole. Protected names, an OPEN
-# PR and any commit the integration branch lacks keep it. Returns 0 when <branch> may go; sets _integ and _iref (the ref
-# compared with), or _why on a keep.
+# A teammate branch is merged when nothing in it is missing from its integration branch (the PR's
+# base when `gh` reports the PR MERGED, else the default branch, origin/HEAD). _in_ref decides: the
+# branch is in it, or merging it in changes nothing (squash merges count). Protected names, an OPEN
+# PR, a change the integration branch lacks, or no commit of its own keep it. Returns 0 when
+# <branch> may go; sets _integ and _iref (the ref compared with), or _why on a keep.
 _merged() {  # <root> <branch>
-  local root=$1 b=$2 def cur st='' base='' ref c n
+  local root=$1 b=$2 def cur st='' base='' ref tip
   _integ='' _iref='' _why=''
   def=$(git -C "$root" symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null || true); def=${def#origin/}
   cur=$(git -C "$root" branch --show-current 2>/dev/null || true)
@@ -215,26 +216,22 @@ _merged() {  # <root> <branch>
   # The merge happened on origin: compare with its copy, fetched now, when there is one.
   GIT_TERMINAL_PROMPT=0 git -C "$root" fetch -q origin "$_integ" 2>/dev/null || true
   ref=$_integ; git -C "$root" rev-parse -q --verify "refs/remotes/origin/$_integ" >/dev/null && ref="origin/$_integ"
-  c=$(git -C "$root" cherry "$ref" "refs/heads/$b" 2>/dev/null) || { _why="cannot compare with $_integ"; return 1; }
-  n=$(grep -c '^+' <<<"$c" || true)
-  [ "$n" = 0 ] || _squashed "$root" "$ref" "refs/heads/$b" || { _why="$n commit(s) not in $_integ"; return 1; }
+  # A branch whose tip sits on the integration branch's own line (it was cut there and never got a
+  # commit: a review-only teammate) has nothing of its own to count as merged.
+  tip=$(git -C "$root" rev-parse -q --verify "refs/heads/$b^{commit}") || { _why="no such branch"; return 1; }
+  if git -C "$root" rev-list --first-parent "$ref" 2>/dev/null | grep -qx "$tip"; then _why="no commit of its own"; return 1; fi
+  _in_ref "$root" "$ref" "refs/heads/$b" || { _why="changes not in $_integ"; return 1; }
   _iref=$ref
 }
 
-# 0 when <commit>'s change, taken as one commit, is already in <ref>: how a squash merge looks.
-_squashed() {  # <root> <ref> <commit>
-  local mb sq
-  mb=$(git -C "$1" merge-base "$2" "$3" 2>/dev/null) || return 1
-  sq=$(GIT_AUTHOR_NAME=team GIT_AUTHOR_EMAIL=team@localhost GIT_COMMITTER_NAME=team \
-    GIT_COMMITTER_EMAIL=team@localhost git -C "$1" commit-tree "$3^{tree}" -p "$mb" -m squash 2>/dev/null) || return 1
-  [ "$(git -C "$1" cherry "$2" "$sq" 2>/dev/null)" = "- $sq" ]
-}
-
-# 0 when <commit> holds nothing <ref> lacks (per commit, or squashed). For a remote's copy of a branch.
+# 0 when <commit> adds nothing to <ref>: it is an ancestor, or merging it into <ref> leaves <ref>'s tree
+# unchanged (a squash or rebase merge). Exact, unlike git cherry, whose patch-ids ignore whitespace.
+# Needs `git merge-tree --write-tree` (git 2.38+); without it, or on a conflict, the answer is no.
 _in_ref() {  # <root> <ref> <commit>
-  local c
-  c=$(git -C "$1" cherry "$2" "$3" 2>/dev/null) || return 1
-  ! grep -q '^+' <<<"$c" || _squashed "$@"
+  local t
+  git -C "$1" merge-base --is-ancestor "$3" "$2" 2>/dev/null && return 0
+  t=$(git -C "$1" merge-tree --write-tree "$2" "$3" 2>/dev/null) || return 1
+  [ -n "$t" ] && [ "${t%%$'\n'*}" = "$(git -C "$1" rev-parse "$2^{tree}" 2>/dev/null)" ]
 }
 
 # Delete a merged branch locally, on the no-mistakes gate (a local bare repo: its ref is dropped
@@ -255,7 +252,7 @@ _drop_branch() {  # <root> <branch>  (after _merged said yes and its worktree is
   if tip=$(GIT_TERMINAL_PROMPT=0 git -C "$root" ls-remote -q origin "refs/heads/$b" 2>/dev/null | awk 'NR==1{print $1}') && [ -n "$tip" ]; then
     if ! { { git -C "$root" cat-file -e "$tip^{commit}" 2>/dev/null || GIT_TERMINAL_PROMPT=0 git -C "$root" fetch -q origin "$tip" 2>/dev/null; } && _in_ref "$root" "$_iref" "$tip"; }; then
       echo "kept $b on origin (commits not in $_integ)"
-    elif GIT_TERMINAL_PROMPT=0 git -C "$root" push -q origin --delete "refs/heads/$b" 2>/dev/null; then echo "deleted $b on origin"
+    elif GIT_TERMINAL_PROMPT=0 git -C "$root" push -q --force-with-lease="refs/heads/$b:$tip" origin --delete "refs/heads/$b" 2>/dev/null; then echo "deleted $b on origin"
     else echo "warn: could not delete $b on origin; delete it there by hand" >&2; fi
   fi
 }
@@ -954,7 +951,7 @@ if [ "$sub" = finish ]; then
     # The round must show its parallel work: the latest PARALLELISM: line names 2+ subagents (the first
     # whole number on it, digits or one..ten; "T1" is not a number), or says why not with `serial:`.
     last=$(grep -E "$_trailer" "$rep" | tail -1)
-    if ! grep -qi 'serial:' <<<"$last"; then
+    if ! grep -qiE '(^|[^[:alnum:]])serial:[[:space:]]*[^[:space:]]' <<<"$last"; then
       nsub=$(python3 -c 'import re,sys
 w=dict(zip("one two three four five six seven eight nine ten".split(),range(1,11)))
 m=re.search(r"\b(\d+|"+"|".join(w)+r")\b",sys.argv[1].split(":",1)[1].lower())
@@ -999,14 +996,6 @@ print(0 if not m else w.get(m.group(1)) or int(m.group(1)))' "$last")
       else echo "finish: could not close $b $ref: $err (row is finished; re-run finish to retry)" >&2; rc=1; fi
     fi
   fi
-  # A merged branch is done with: its (clean, checked above) worktree and the branch go now.
-  case $cwd in
-    "$(_root)"/.team/worktrees/*)
-      if [ "$rc" = 0 ] && b=$(git -C "$cwd" branch --show-current 2>/dev/null) && [ -n "$b" ] \
-        && _merged "$(_root)" "$b" && git -C "$(_root)" worktree remove "$cwd" 2>/dev/null; then
-        echo "removed $cwd"; _drop_branch "$(_root)" "$b"
-      fi ;;
-  esac
   if declare -F sub_sync >/dev/null; then sub_sync "$team" || true; fi
   exit "$rc"
 fi
