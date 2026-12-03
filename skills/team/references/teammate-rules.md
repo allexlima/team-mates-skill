@@ -18,7 +18,8 @@ the slowest teammate sets the pace for the whole team.
   evidence it cites (file:line, command output) before repeating it in your own report.
   If you could not verify something, say so rather than passing it along.
 - **Report what you parallelised** on the PARALLELISM line of your report, so the lead
-  can see it happened.
+  can see it happened: name 2 or more subagents, or write `serial: <why>` on that line.
+  `finish` refuses a latest PARALLELISM line with neither.
 - **Cap at 4 concurrent subagents per dispatch.** Dispatch at most 4 agents in a single
   message. A 5th concurrent Agent call fails at launch with "Concurrent subagent limit
   reached"; it never runs. Dispatch in batches of 4, wait for all 4 to return, then
