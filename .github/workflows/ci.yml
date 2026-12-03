@@ -14,6 +14,8 @@ jobs:
     # Stable check names for branch protection: "gate (macos-latest)" and "gate (ubuntu-latest)".
     name: gate (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    # Normal run is 2-4 min. Without this, a hung job is cancelled at 15 min with no log.
+    timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
@@ -34,22 +36,42 @@ jobs:
         run: |
           git config --global user.name ci
           git config --global user.email ci@example.invalid
-      - name: Full gate set (CLAUDE.md list, minus the local-only facts-lint)
-        run: |
-          unset TEAM_MEMBER
-          bash -n skills/team/scripts/team.sh skills/team/scripts/lib/*.sh
-          shellcheck -S warning skills/team/scripts/team.sh skills/team/scripts/lib/*.sh skills/team/plugin/hooks/*.sh tests/*.sh
-          bash skills/team/scripts/team.sh doccheck
-          bash tests/roles.sh
-          bash tests/team-build.sh
-          bash tests/team-cli.sh
-          bash tests/status-render.sh
-          bash tests/team-finish.sh
-          bash tests/tmux.sh
-          bash tests/prompt.sh
-          # Suites that land in other PRs: skipped until their file is on this branch.
-          for t in tests/plugin-events.sh; do
-            if [ -f "$t" ]; then bash "$t"; else echo "skip $t (not on this branch yet)"; fi
-          done
-          # The render and key-walk cases need Textual (via uv); CI fails if they would skip.
-          TEAM_REQUIRE_TUI=1 bash tests/monitor-tui.sh
+      # One step per suite of the CLAUDE.md gate set (minus the local-only facts-lint): a hang names its suite,
+      # `time` prints each suite's duration, and the step timeout fails it before the job does.
+      - name: Syntax check (bash -n)
+        timeout-minutes: 6
+        run: time env -u TEAM_MEMBER bash -n skills/team/scripts/team.sh skills/team/scripts/lib/*.sh
+      - name: shellcheck
+        timeout-minutes: 6
+        run: time shellcheck -S warning skills/team/scripts/team.sh skills/team/scripts/lib/*.sh skills/team/plugin/hooks/*.sh tests/*.sh
+      - name: doccheck
+        timeout-minutes: 6
+        run: time env -u TEAM_MEMBER bash skills/team/scripts/team.sh doccheck
+      - name: tests/roles.sh
+        timeout-minutes: 6
+        run: time env -u TEAM_MEMBER bash tests/roles.sh
+      - name: tests/team-build.sh
+        timeout-minutes: 6
+        run: time env -u TEAM_MEMBER bash tests/team-build.sh
+      - name: tests/team-cli.sh
+        timeout-minutes: 6
+        run: time env -u TEAM_MEMBER bash tests/team-cli.sh
+      - name: tests/status-render.sh
+        timeout-minutes: 6
+        run: time env -u TEAM_MEMBER bash tests/status-render.sh
+      - name: tests/team-finish.sh
+        timeout-minutes: 6
+        run: time env -u TEAM_MEMBER bash tests/team-finish.sh
+      - name: tests/tmux.sh
+        timeout-minutes: 6
+        run: time env -u TEAM_MEMBER bash tests/tmux.sh
+      - name: tests/prompt.sh
+        timeout-minutes: 6
+        run: time env -u TEAM_MEMBER bash tests/prompt.sh
+      - name: tests/plugin-events.sh (skipped until the file is on this branch)
+        if: hashFiles('tests/plugin-events.sh') != ''
+        timeout-minutes: 6
+        run: time env -u TEAM_MEMBER bash tests/plugin-events.sh
+      - name: tests/monitor-tui.sh (needs Textual via uv; fails if it would skip)
+        timeout-minutes: 6
+        run: time env -u TEAM_MEMBER TEAM_REQUIRE_TUI=1 bash tests/monitor-tui.sh
