@@ -77,6 +77,19 @@ printf '%s\n' "$*" >> "$CLAUDE_LOG"
 SH
 chmod +x "$W/bin/claude"
 
+# codegraph stub (T1): records "<panes opened so far> <args>" so a case can tell indexing ran before
+# the pane opened. CODEGRAPH_EXIT=<n> fails it, CODEGRAPH_SLEEP=<s> makes it hang. The real binary,
+# if installed, is kept for the cg-6 smoke test only.
+REAL_CG=$(command -v codegraph || true)
+CODEGRAPH_LOG="$W/codegraph.log"; export CODEGRAPH_LOG
+cat > "$W/bin/codegraph" <<'SH'
+#!/usr/bin/env bash
+printf '%s %s\n' "$(grep -cE '^(new-split|new-surface)' "$CMUX_LOG" 2>/dev/null || true)" "$*" >> "$CODEGRAPH_LOG"
+[ -z "${CODEGRAPH_SLEEP:-}" ] || sleep "$CODEGRAPH_SLEEP"
+exit "${CODEGRAPH_EXIT:-0}"
+SH
+chmod +x "$W/bin/codegraph"
+
 export PATH="$W/bin:$PATH"
 export CMUX_LOG CLAUDE_LOG
 # Run from inside a teammate pane TEAM_MEMBER is inherited and makes lead-title a no-op (rev4-3).
@@ -1404,6 +1417,79 @@ _disallow_of() {
     || fail "own-2: clean removes its own closed worktree" "out=$out"
   rm -rf "$TEAM_REG_DIR/team-$T"*
 }
+
+
+# -- T1: codegraph indexing at spawn --
+# cg-1: a --worktree spawn runs `codegraph init -y --local-only <worktree>` before the pane opens.
+{
+  R="$W/cg1"; _mkgit "$R"; pf="$R/p.md"; printf 'prompt\n' > "$pf"; TM="cga$$"
+  _reset_logs; : > "$CODEGRAPH_LOG"
+  out=$(cd "$R" && bash "$TEAM_SH" spawn --worktree "$TM" x "$pf" sonnet 2>&1) || true
+  rm -f "$TEAM_REG_DIR/team-$TM.tabs"
+  wt=$(cd "$R/.team/worktrees/$TM-x" 2>/dev/null && pwd -P)
+  [ "$(cat "$CODEGRAPH_LOG")" = "0 init -y --local-only $wt" ] && grep -q '^new-split' "$CMUX_LOG" \
+    && [[ $out != *codegraph* ]] \
+    && pass "cg-1: --worktree spawn indexes the worktree before the pane opens, silently" \
+    || fail "cg-1: worktree index at spawn" "log=$(cat "$CODEGRAPH_LOG") out=${out:0:200}"
+}
+# cg-2: a plain spawn syncs an existing index, and inits one when the project has none.
+{
+  R="$W/cg2"; _mkgit "$R"; pf="$R/p.md"; printf 'prompt\n' > "$pf"; TM="cgb$$"
+  _reset_logs; : > "$CODEGRAPH_LOG"
+  (cd "$R" && bash "$TEAM_SH" spawn "$TM" x "$pf" sonnet) >/dev/null 2>&1 || true
+  rm -f "$TEAM_REG_DIR/team-$TM.tabs"; first=$(cat "$CODEGRAPH_LOG")
+  mkdir "$R/.codegraph"; _reset_logs; : > "$CODEGRAPH_LOG"
+  (cd "$R" && bash "$TEAM_SH" spawn "$TM" x "$pf" sonnet) >/dev/null 2>&1 || true
+  rm -f "$TEAM_REG_DIR/team-$TM.tabs"; second=$(cat "$CODEGRAPH_LOG")
+  [ "$first" = "0 init -y --local-only $R" ] && [ "$second" = "0 sync -q $R" ] \
+    && pass "cg-2: plain spawn inits a missing index and syncs an existing one" \
+    || fail "cg-2: plain spawn index" "first=$first second=$second"
+}
+# cg-3: a failing codegraph costs one warning line; the teammate still starts.
+{
+  R="$W/cg3"; _mkgit "$R"; pf="$R/p.md"; printf 'prompt\n' > "$pf"; TM="cgc$$"
+  _reset_logs; : > "$CODEGRAPH_LOG"
+  out=$(cd "$R" && CODEGRAPH_EXIT=1 bash "$TEAM_SH" spawn "$TM" x "$pf" sonnet 2>&1) && rc=0 || rc=$?
+  rm -f "$TEAM_REG_DIR/team-$TM.tabs"
+  [ "$rc" = 0 ] && [ "$(grep -c codegraph <<<"$out")" = 1 ] && grep -q '^new-split' "$CMUX_LOG" \
+    && pass "cg-3: a codegraph failure warns once and spawn goes on" \
+    || fail "cg-3: codegraph failure" "rc=$rc out=${out:0:300}"
+}
+# cg-4: a hanging codegraph is waited on for TEAM_CODEGRAPH_TIMEOUT seconds at most.
+{
+  R="$W/cg4"; _mkgit "$R"; pf="$R/p.md"; printf 'prompt\n' > "$pf"; TM="cgd$$"
+  _reset_logs; : > "$CODEGRAPH_LOG"; t0=$(date +%s)
+  out=$(cd "$R" && CODEGRAPH_SLEEP=7 TEAM_CODEGRAPH_TIMEOUT=1 bash "$TEAM_SH" spawn "$TM" x "$pf" sonnet 2>&1) && rc=0 || rc=$?
+  el=$(( $(date +%s) - t0 )); rm -f "$TEAM_REG_DIR/team-$TM.tabs"
+  [ "$rc" = 0 ] && [ "$el" -lt 6 ] && [ "$(grep -c codegraph <<<"$out")" = 1 ] && grep -q '^new-split' "$CMUX_LOG" \
+    && pass "cg-4: a hanging codegraph does not hold up spawn (${el}s)" \
+    || fail "cg-4: codegraph timeout" "rc=$rc el=$el out=${out:0:300}"
+}
+# cg-5: without codegraph on PATH spawn says nothing about it.
+{
+  R="$W/cg5"; _mkgit "$R"; pf="$R/p.md"; printf 'prompt\n' > "$pf"; TM="cge$$"
+  nocg=$(echo "$PATH" | tr ':' '\n' | while read -r d; do [ -x "$d/codegraph" ] || echo "$d"; done | tr '\n' ':' | sed 's/:$//')
+  mkdir -p "$W/cg5bin"; for b in cmux claude; do ln -sf "$W/bin/$b" "$W/cg5bin/$b"; done
+  _reset_logs
+  out=$(cd "$R" && PATH="$W/cg5bin:$nocg" bash "$TEAM_SH" spawn --worktree "$TM" x "$pf" sonnet 2>&1) && rc=0 || rc=$?
+  rm -f "$TEAM_REG_DIR/team-$TM.tabs"
+  [ "$rc" = 0 ] && [[ $out != *codegraph* ]] && [ ! -e "$R/.team/worktrees/$TM-x/.codegraph" ] \
+    && pass "cg-5: no codegraph, no output and no index" \
+    || fail "cg-5: absent codegraph" "rc=$rc out=${out:0:300}"
+}
+# cg-6: real codegraph (skips when not installed) indexes the worktree and git status stays clean.
+if [ -n "$REAL_CG" ]; then
+  R="$W/cg6"; _mkgit "$R"; printf 'def f():\n    return 1\n' > "$R/a.py"
+  _git -C "$R" add a.py; _git -C "$R" commit -qm py; pf="$R/p.md"; printf 'prompt\n' > "$pf"; TM="cgf$$"
+  mkdir -p "$W/cg6bin"; ln -sf "$REAL_CG" "$W/cg6bin/codegraph"; _reset_logs
+  out=$(cd "$R" && PATH="$W/cg6bin:$PATH" bash "$TEAM_SH" spawn --worktree "$TM" x "$pf" sonnet 2>&1) && rc=0 || rc=$?
+  rm -f "$TEAM_REG_DIR/team-$TM.tabs"; wt="$R/.team/worktrees/$TM-x"
+  [ "$rc" = 0 ] && [ -d "$wt/.codegraph" ] && [ -z "$(git -C "$wt" status --porcelain)" ] \
+    && pass "cg-6: real codegraph indexes the worktree and git status stays clean" \
+    || fail "cg-6: real codegraph smoke" "rc=$rc status=$(git -C "$wt" status --porcelain 2>&1) out=${out:0:300}"
+else
+  echo "SKIP  cg-6: codegraph not installed"
+fi
 
 # ══════════════════════════════════════════════════════════════════
 # Summary
