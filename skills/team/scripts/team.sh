@@ -1304,7 +1304,8 @@ python3 -c 'import os,sys; os.replace(sys.argv[1], sys.argv[2])' "$sptmp" "$sysp
   || { rm -f "$sptmp"; echo "team.sh: refused: cannot replace $sysprompt (is it another user's file?)" >&2; exit 2; }
 envs="CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1 CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS=4 TEAM_MEMBER=$(printf %q "$title")"
 [ "$submodel" != - ] && envs+=" CLAUDE_CODE_SUBAGENT_MODEL=$(printf %q "$submodel")"
-# Session-only hook plugin (../plugin): an event log for `status` and a PreToolUse fence. It goes in
+# Session-only hook plugin (../plugin): an event log for `status` (event.sh), a PreToolUse fence
+# (fence.py) and a PreToolUse codegraph reminder (codegraph_hint.sh/.py, never a deny). It goes in
 # with --plugin-dir, never --settings: cmux already passes --settings and a second one replaces it
 # (last wins), dropping cmux's own hooks. Needs a run dir for the event log; skipped without one.
 plugin="$here/../plugin" plugarg=
