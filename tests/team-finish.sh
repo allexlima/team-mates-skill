@@ -95,7 +95,7 @@ fixture() {
 row() {
   printf 'cmux %s %s %s-%s - - %s %s %s %s %s\n' "$1" "${6:-pane}" "$T" "$2" "$RUN" "$R" "${3:-live}" "${4:-$SID}" "${5:-$R}" >> "$REG"
 }
-report() { printf '# Report\nFINDINGS: x\nPARALLELISM: none\n' > "$RUN/reports/$1.md"; }
+report() { printf '# Report\nFINDINGS: x\nPARALLELISM: 2 subagents\n' > "$RUN/reports/$1.md"; }
 tick() { printf -- '- [x] %s-%s: done\n' "$T" "$1" >> "$RUN/tasks.md"; }
 tm() { (cd "$R" && "$@"); }
 fin() { (cd "$R" && env CMUX_TREE_SURFACES="$TREE" CMUX_CLOSE_FAIL="$CLOSEFAIL" CMUX_PROBE_REG="$PROBE" bash "$TEAM_SH" finish "$T" "$1" 2>&1); }
@@ -118,7 +118,7 @@ out=$(fin w); rc=$?
   && pass "F3: finish refuses a report without PARALLELISM: — fails closed on a truncated write (decision 29)" \
   || fail "F3: no PARALLELISM" "rc=$rc out=$out"
 
-fixture f3b; row surface:14 w; tick w; printf '# Report\n**PARALLELISM:** none\n' > "$RUN/reports/w.md"; TREE="surface:14	$T-w"; out=$(fin w); rc=$?
+fixture f3b; row surface:14 w; tick w; printf '# Report\n**PARALLELISM:** 2 subagents\n' > "$RUN/reports/w.md"; TREE="surface:14	$T-w"; out=$(fin w); rc=$?
 { [ $rc = 0 ] && [ "$(col9 w)" = finished ]; } \
   && pass "F3b: a markdown-bold '**PARALLELISM:**' header satisfies the guard" \
   || fail "F3b: bold header" "rc=$rc out=$out"
@@ -373,12 +373,38 @@ TREE="surface:42	$T-w"; out=$(fin w); rc=$?
 
 fixture f33; row surface:43 w; printf '# Report\n' > "$RUN/reports/w.md"
 echo "$(wc -c < "$RUN/reports/w.md" | tr -d ' ') 0" > "$TEAM_REG_DIR/team-$T-w.round"
-printf '## T1\nFINDINGS: x\nPARALLELISM: 2 agents\n## T2\nFINDINGS: y\nPARALLELISM: none\n' >> "$RUN/reports/w.md"
+printf '## T1\nFINDINGS: x\nPARALLELISM: 2 agents\n## T2\nFINDINGS: y\nPARALLELISM: none, serial: one edit\n' >> "$RUN/reports/w.md"
 printf -- '- [x] T1 %s-w: a\n- [x] T2 %s-w: b\n' "$T" "$T" > "$RUN/tasks.md"
 TREE="surface:43	$T-w"; out=$(fin w); rc=$?
 { [ $rc = 0 ] && [ "$(col9 w)" = finished ]; } \
   && pass "F33: a teammate reused for a second task finishes against its spawn baseline" \
   || fail "F33: reused teammate finish" "rc=$rc out=$out"
+
+# === F41: the latest PARALLELISM: line must report 2+ subagents, or carry `serial: <why>` (T12) ===
+par() {  # par <name> <trailer line>  -> finish a fresh teammate whose report ends with that line
+  fixture "$1"; row surface:61 w; tick w; printf '# Report\nFINDINGS: x\n%s\n' "$2" > "$RUN/reports/w.md"
+  TREE="surface:61	$T-w"; out=$(fin w); rc=$?
+}
+par f41 'PARALLELISM: 1 subagent (tests)'
+{ [ $rc = 2 ] && [ "$(col9 w)" = live ] && grep -q 'serial:' <<<"$out"; } \
+  && pass "F41: a PARALLELISM: line with 1 subagent and no serial: is refused" || fail "F41: 1 subagent refused" "rc=$rc out=$out"
+par f41b 'PARALLELISM: none'
+{ [ $rc = 2 ] && [ "$(col9 w)" = live ]; } \
+  && pass "F41b: 'PARALLELISM: none' is refused" || fail "F41b: none refused" "rc=$rc out=$out"
+par f41c 'PARALLELISM: none, serial: one file, each step needs the last'
+{ [ $rc = 0 ] && [ "$(col9 w)" = finished ]; } \
+  && pass "F41c: 'serial: <why>' lets a single-threaded round finish" || fail "F41c: serial accepted" "rc=$rc out=$out"
+par f41d 'PARALLELISM: two subagents (tests, review)'
+{ [ $rc = 0 ] && [ "$(col9 w)" = finished ]; } \
+  && pass "F41d: a spelled-out count ('two subagents') is accepted" || fail "F41d: word count" "rc=$rc out=$out"
+par f41e 'PARALLELISM: T1 used 1 subagent'
+{ [ $rc = 2 ]; } \
+  && pass "F41e: a task id (T1) is not read as the count" || fail "F41e: T1 not a count" "rc=$rc out=$out"
+fixture f41f; row surface:62 w; tick w
+printf '# Report\n## T1\nPARALLELISM: 3 subagents\n## T2\nPARALLELISM: 1 subagent\n' > "$RUN/reports/w.md"
+TREE="surface:62	$T-w"; out=$(fin w); rc=$?
+{ [ $rc = 2 ]; } \
+  && pass "F41f: only the latest PARALLELISM: line counts" || fail "F41f: latest line" "rc=$rc out=$out"
 
 # ═══ F40 / F40b: finish removes a merged --worktree teammate's worktree + branch; an OPEN PR keeps both ═══
 # merged_wt <name> <gh state>: main + dev in $R, bare origin (HEAD main), teammate branch merged into dev and pushed
