@@ -16,12 +16,12 @@ Open items. Each one names where the work lives.
       test step ran it inside a no-mistakes worktree. Still not reproduced (run w12, 2026-11-24):
       7 of 7 full-suite passes, including one under a live gate's load (69 s), one with no cmux env,
       no `TERM` and stdin from `/dev/null`, one under `env -i` with `PATH=/usr/bin:/bin` (stock
-      bash 3.2, perl fallback for `tmo`), and 4 suites in parallel at load average 12. The gate's
-      test step has no test command configured ("no test command configured, asking agent to run
-      tests..." in `no-mistakes axi logs --step test`), so an agent picks the commands and runs
-      them inside its own tool-call time limit; the reported "timeout" may be that limit, not the
-      test's own `tmo`. Next step: when it recurs, read that step's log for the exact command and
-      its exit code (124 from `tmo` vs a tool timeout).
+      bash 3.2, perl fallback for `tmo`), and 4 suites in parallel at load average 12. At that time the gate's
+      test step had no test command configured, so an agent picked the commands and ran them
+      inside its own tool-call time limit; the reported "timeout" may have been that limit, not
+      the test's own `tmo`. `.no-mistakes.yaml` now sets the command. Next step: when it recurs,
+      read that step's log for the exact command and its exit code (124 from `tmo` vs a tool
+      timeout).
 
 - [ ] `tests/status-render.sh` AQ1 ("q in the tty monitor exits 0") hung once in four runs during a
       busy full gate run (tm2-hooks): the pty driver saw no exit after 60 rounds of `q`. Not
@@ -31,6 +31,13 @@ Open items. Each one names where the work lives.
       during a render slowed by 3 s of `cmux identify`, still exits 0. 8 of 8 full-suite runs and
       10 of 10 isolated runs passed here, so the cause is probably load or cmux timing on a busy
       machine.
+
+## CI
+
+- [ ] A `gate (macos-latest)` job cancelled at exactly 15:00 means no runner picked it up within
+      GitHub's queue limit (the jobs API shows an empty `runner_name` and 0 steps). Re-run it;
+      `timeout-minutes` cannot help. Seen on #49 and #52. A job that has steps and still runs
+      long is a different problem: the per-suite timings in its log name the slow suite.
 
 ## TUI monitor
 
@@ -61,10 +68,12 @@ Cleanup). What is left:
 
 Reported by tm2-hooks (`feat/hook-spawn`, `feat/hook-fence`); the fence list was probed by tm2-hooks against its tip, not re-checked here.
 
-- [ ] On a non-build run the fence still lets a teammate edit sibling worktrees under
-      `.team/worktrees` through its own dir (the project root). Out of scope for v0.2.2.
-- [ ] Worktree dir collision: team `foo` with role `bar-x` and team `foo-bar` with role `x` get
-      the same worktree dir name; the `team-owner` marker keeps the first spawner.
+- [ ] `plugin/hooks/codegraph_hint.py` does not cache a failed or timed-out `codegraph files`
+      (deliberately, so a later success is picked up). A slow or locked index therefore adds up
+      to 5 s to every Read, Grep and Glob. Fix: a short negative cache.
+- [ ] The same hook keys its file-list cache on `codegraph.db`'s mtime alone, but the index is
+      WAL, so new files can go unreminded until a checkpoint. Fix: use the newer of the db and
+      db-wal mtimes.
 - [ ] A worktree spawned before v0.2.2 has no `team-owner` marker, so `clean` still tells it from
       a sibling team's only through the registry; a closed sibling's old worktree stays at risk
       until it is respawned.
@@ -85,7 +94,7 @@ Reported by tm2-hooks (`feat/hook-spawn`, `feat/hook-fence`); the fence list was
 
 ## Before tag: human checklist
 
-Nothing here can run in CI. Tick each one on a real machine before the `v0.2.2` tag.
+Nothing here can run in CI. Tick each one on a real machine before the `v0.2.3` tag.
 
 - [ ] Run a real team in cmux end to end (spawn, second task for a reused teammate, monitor,
       finish, close), with the TUI monitor open.
