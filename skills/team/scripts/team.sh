@@ -103,7 +103,9 @@
 # spawn checks before opening anything: the prompt file is readable (made absolute), the role is
 # kebab-case (no leading, trailing or double hyphen) and not the reserved name `monitor`, and the model is listed. Under a lock it then
 # drops registry rows whose pane is gone (finished rows are kept), refuses a live teammate with the same
-# title unless --replace (which closes the old one first), and refuses a 9th live teammate (exit 4).
+# title unless --replace (which closes the old one first), refuses a title another team holds in this
+# project (exit 2: team foo's role bar-x and team foo-bar's role x share foo-bar-x; the worktree's
+# team-owner marker, else the other team's registry row, decides), and refuses a 9th live teammate (exit 4).
 # A finished row with the same title is superseded by the new session and dropped. The monitor
 # pane (layout dash) does not count toward the 8.
 # Every pane/tab is titled <team>-<role> (Claude's own terminal-title updates are disabled so it sticks),
@@ -1175,6 +1177,23 @@ fi
 _lock "$reg"
 
 _reg_prune "$reg"
+# A title is <team>-<role> and team slugs may hold hyphens, so team foo's role bar-x and team foo-bar's
+# role x share one title: one worktree dir, branch, scratch dir and SendMessage name. The team that
+# claimed it first in this project keeps it (its worktree's team-owner marker, else its registry row).
+clash='' cwt="$(_root)/.team/worktrees/$title"
+if [ -d "$cwt" ]; then
+  clash=$(cat "$(git -C "$cwt" rev-parse --absolute-git-dir 2>/dev/null)/team-owner" 2>/dev/null || true)
+  [ "$clash" != "$team" ] || clash=
+fi
+if [ -z "$clash" ]; then
+  for f in "$(_reg_dir)"/team-*.tabs; do
+    [ -f "$f" ] && [ "$f" != "$reg" ] || continue
+    if awk -v t="$title" -v r="$(_root)" '$4==t && $8==r {f=1} END{exit !f}' "$f"; then
+      clash=${f##*/team-}; clash=${clash%.tabs}; break
+    fi
+  done
+fi
+[ -z "$clash" ] || { echo "$title is already team $clash's teammate here (a title is <team>-<role>); pick another role name" >&2; exit 2; }
 # --resume continues the session recorded for this title (normally a finished row), in the cwd it
 # was started in: transcripts are keyed by cwd, so it is read from the row, never recomputed.
 if [ -n "$resume" ]; then
