@@ -1268,7 +1268,9 @@ if [ "$rundir" != - ] && [ -f "$plugin/hooks/hooks.json" ]; then
   # The fence (plugin/hooks/fence.py): its dir and scratch dir, but in the run dir only its own files.
   # Single-quoted, not %q: tmux runs the command in the user's shell, and zsh expands an unquoted
   # `=word` after a `:` in an assignment (=cmd -> its path), which %q leaves bare.
-  fr="$dir:$scratch:-$rundir:=$rundir/reports/$role.md:=$rundir/status/$role.txt:=$rundir/tasks.md"
+  # Sibling worktrees are excluded; a build run's own worktree is a root nested inside that exclusion,
+  # so the fence keeps it editable.
+  fr="$dir:$scratch:-$rundir:=$rundir/reports/$role.md:=$rundir/status/$role.txt:=$rundir/tasks.md:-$(_root)/.team/worktrees"
   sq="'\\''"; envs+=" TEAM_FENCE_ROOTS='${fr//\'/$sq}'"
   plugarg=" --plugin-dir=$(printf %q "$(cd "$plugin" && pwd)")"
 elif [ "$rundir" = - ]; then
