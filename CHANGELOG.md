@@ -6,6 +6,12 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- CI runs each gate suite as its own named step with a 6-minute timeout and
+  prints its duration, and the job times out at 12 minutes, so a hung suite
+  fails under its own name instead of a silent 15-minute cancel.
+
 ## [0.2.2] - 2026-12-02
 
 ### Changed
