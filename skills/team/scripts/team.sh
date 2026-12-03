@@ -182,19 +182,27 @@ _secret_lines() { sed -E 's/(^|[^A-Za-z0-9._%+-])git@/\1git /g' | grep -nEi -- "
 _root() { git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p' || pwd; }
 
 # Index <dir> for codegraph when it is installed, so the teammate starts on a current index: a fresh
-# --worktree gets its own (init), a shared checkout syncs the one it has. --local-only makes
-# .codegraph/ ignore itself, so the index never shows in git status. Indexing must never cost a
-# teammate its start: a failure is one warning line, and after TEAM_CODEGRAPH_TIMEOUT seconds
-# (default 10) spawn stops waiting and leaves the run to finish in the background.
+# --worktree gets its own (init), a shared checkout syncs the index at <dir> or an ancestor (the
+# one codegraph resolves), and inits only when there is none. An index is .codegraph/codegraph.db,
+# so ~/.codegraph (codegraph's own config) is not mistaken for one. --local-only makes .codegraph/
+# ignore itself, so the index never shows in git status. Indexing must never cost a teammate its
+# start: a failure is one warning line, and after 10 s spawn stops waiting and leaves the run to
+# finish in the background.
 _codegraph_index() {  # <dir> <init|auto>
   command -v codegraph >/dev/null 2>&1 || return 0
-  local d=$1 t=${TEAM_CODEGRAPH_TIMEOUT:-10} pid i=0 rc=0 args=(init -y --local-only "$1")
-  [[ $t =~ ^[0-9]+$ ]] || t=10
-  [ "$2" = auto ] && [ -d "$d/.codegraph" ] && args=(sync -q "$d")
+  local d=$1 p pid end=$((SECONDS + 10)) rc=0 args=(init -y --local-only "$1")
+  if [ "$2" = auto ]; then
+    p=$(cd "$d" 2>/dev/null && pwd -P) || p=/
+    while :; do
+      [ -f "$p/.codegraph/codegraph.db" ] && { args=(sync -q "$d"); break; }
+      [ "$p" = / ] && break
+      p=$(dirname "$p")
+    done
+  fi
   codegraph "${args[@]}" >/dev/null 2>&1 </dev/null & pid=$!
-  while kill -0 "$pid" 2>/dev/null && [ "$i" -lt $((t * 10)) ]; do sleep 0.1; i=$((i + 1)); done
+  while kill -0 "$pid" 2>/dev/null && [ "$SECONDS" -lt "$end" ]; do sleep 0.1; done
   if kill -0 "$pid" 2>/dev/null; then
-    echo "warn: codegraph ${args[0]} still running after ${t}s for $d; left to finish in the background" >&2
+    echo "warn: codegraph ${args[0]} still running after 10s for $d; left to finish in the background" >&2
     return 0
   fi
   wait "$pid" || rc=$?

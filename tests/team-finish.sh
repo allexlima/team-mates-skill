@@ -65,6 +65,7 @@ esac
 SH
 chmod +x "$W/bin/cmux"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$W/bin/claude"; chmod +x "$W/bin/claude"
+printf '#!/bin/sh\nexit 0\n' > "$W/bin/codegraph"; chmod +x "$W/bin/codegraph"
 export PATH="$W/bin:$PATH" CMUX_LOG
 
 mkdir -p "$W/home/.claude"

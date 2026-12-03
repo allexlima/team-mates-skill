@@ -61,6 +61,7 @@ esac
 SH
 chmod +x "$W/bin/cmux"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$W/bin/claude"; chmod +x "$W/bin/claude"
+printf '#!/bin/sh\nexit 0\n' > "$W/bin/codegraph"; chmod +x "$W/bin/codegraph"; cp "$W/bin/codegraph" "$W/realbin/codegraph"
 ORIG_PATH=$PATH
 export PATH="$W/bin:$PATH" TMUX_LOG CMUX_LOG
 unset TEAM_MEMBER CMUX_WORKSPACE_ID CMUX_SURFACE_ID

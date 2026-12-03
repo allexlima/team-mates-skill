@@ -40,6 +40,7 @@ case "$1" in
 esac
 SH
 chmod +x "$W/bin/cmux"
+printf '#!/bin/sh\nexit 0\n' > "$W/bin/codegraph"; chmod +x "$W/bin/codegraph"
 export PATH="$W/bin:$PATH"
 # Redirect registries to scratch dir (never touch /tmp/team-*.tabs of live projects)
 export TEAM_REG_DIR="$W/reg"
