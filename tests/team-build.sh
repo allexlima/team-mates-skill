@@ -1661,6 +1661,38 @@ _br_has() { git -C "$1" rev-parse -q --verify "refs/heads/$BR" >/dev/null; }
   rm -rf "$TEAM_REG_DIR/team-$TM"*
 }
 
+
+# -- T3: one title, one team: team foo's role bar-x and team foo-bar's role x both map to foo-bar-x --
+{
+  R="$W/t3"; _mkgit "$R"; pf="$R/p.md"; printf 'prompt\n' > "$pf"; T="tc$$"
+  _reset_logs
+  (cd "$R" && bash "$TEAM_SH" spawn --worktree "$T-bar" x "$pf" sonnet) >/dev/null 2>&1 || true
+  out=$(cd "$R" && bash "$TEAM_SH" spawn --worktree "$T" bar-x "$pf" sonnet 2>&1) && rc=0 || rc=$?
+  own=$(cat "$(git -C "$R/.team/worktrees/$T-bar-x" rev-parse --absolute-git-dir)/team-owner" 2>/dev/null)
+  [ "$rc" = 2 ] && [[ $out == *"team $T-bar's"* ]] && [ "$own" = "$T-bar" ] && [ "$(grep -c '^new-split' "$CMUX_LOG")" = 1 ] \
+    && pass "t3-1: a second team's spawn onto a taken <team>-<role> worktree is refused" \
+    || fail "t3-1: worktree title clash refused" "rc=$rc own=$own out=${out:0:300}"
+  # After the owner team is closed (registry gone) its worktree marker still decides.
+  rm -f "$TEAM_REG_DIR/team-$T-bar.tabs"; _reset_logs
+  out=$(cd "$R" && bash "$TEAM_SH" spawn --worktree "$T" bar-x "$pf" sonnet 2>&1) && rc=0 || rc=$?
+  [ "$rc" = 2 ] && ! grep -q '^new-split' "$CMUX_LOG" \
+    && pass "t3-2: the worktree's team-owner marker refuses it after the owner team closed" \
+    || fail "t3-2: marker refuses clash" "rc=$rc out=${out:0:300}"
+  # Plain spawns clash through the other team's registry row.
+  _reset_logs
+  (cd "$R" && bash "$TEAM_SH" spawn "$T-bar" y "$pf" sonnet) >/dev/null 2>&1 || true
+  out=$(cd "$R" && bash "$TEAM_SH" spawn "$T" bar-y "$pf" sonnet 2>&1) && rc=0 || rc=$?
+  [ "$rc" = 2 ] && [ "$(grep -c '^new-split' "$CMUX_LOG")" = 1 ] \
+    && pass "t3-3: a plain spawn whose title another team holds is refused" \
+    || fail "t3-3: registry title clash refused" "rc=$rc out=${out:0:300}"
+  # The owner team itself respawns its worktree teammate.
+  _reset_logs
+  out=$(cd "$R" && bash "$TEAM_SH" spawn --replace --worktree "$T-bar" x "$pf" sonnet 2>&1) && rc=0 || rc=$?
+  [ "$rc" = 0 ] && pass "t3-4: the owning team still respawns its own teammate" \
+    || fail "t3-4: owner respawn" "rc=$rc out=${out:0:300}"
+  rm -f "$TEAM_REG_DIR/team-$T"*.tabs
+}
+
 # ══════════════════════════════════════════════════════════════════
 # Summary
 # ══════════════════════════════════════════════════════════════════
