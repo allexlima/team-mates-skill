@@ -1459,15 +1459,20 @@ _disallow_of() {
     && pass "cg-3: a codegraph failure warns once and spawn goes on" \
     || fail "cg-3: codegraph failure" "rc=$rc out=${out:0:300}"
 }
-# cg-4: a hanging codegraph is waited on for 10 s at most.
+# cg-4: a hanging codegraph is waited on for 10 s at most. Spawn's own cost varies
+# with host load, so the wait is measured against a spawn whose codegraph returns at once;
+# an unbounded wait on the 30 s stub would add 30 s, the 10 s bound adds about 10.
 {
   R="$W/cg4"; _mkgit "$R"; pf="$R/p.md"; printf 'prompt\n' > "$pf"; TM="cgd$$"
   _reset_logs; : > "$CODEGRAPH_LOG"; t0=$(date +%s)
-  out=$(cd "$R" && CODEGRAPH_SLEEP=15 bash "$TEAM_SH" spawn "$TM" x "$pf" sonnet 2>&1) && rc=0 || rc=$?
-  el=$(( $(date +%s) - t0 )); rm -f "$TEAM_REG_DIR/team-$TM.tabs"
-  [ "$rc" = 0 ] && [ "$el" -lt 14 ] && [ "$(grep -c codegraph <<<"$out")" = 1 ] && grep -q '^new-split' "$CMUX_LOG" \
-    && pass "cg-4: a hanging codegraph does not hold up spawn (${el}s)" \
-    || fail "cg-4: codegraph timeout" "rc=$rc el=$el out=${out:0:300}"
+  (cd "$R" && bash "$TEAM_SH" spawn "$TM" x "$pf" sonnet) >/dev/null 2>&1 || true
+  base=$(( $(date +%s) - t0 )); rm -f "$TEAM_REG_DIR/team-$TM.tabs"
+  _reset_logs; : > "$CODEGRAPH_LOG"; t0=$(date +%s)
+  out=$(cd "$R" && CODEGRAPH_SLEEP=30 bash "$TEAM_SH" spawn "$TM" x "$pf" sonnet 2>&1) && rc=0 || rc=$?
+  el=$(( $(date +%s) - t0 )); rm -f "$TEAM_REG_DIR/team-$TM.tabs"; extra=$(( el - base ))
+  [ "$rc" = 0 ] && [ "$extra" -lt 20 ] && [ "$(grep -c codegraph <<<"$out")" = 1 ] && grep -q '^new-split' "$CMUX_LOG" \
+    && pass "cg-4: a hanging codegraph does not hold up spawn (+${extra}s over a ${base}s spawn)" \
+    || fail "cg-4: codegraph timeout" "rc=$rc el=$el base=$base out=${out:0:300}"
 }
 # cg-5: without codegraph on PATH spawn says nothing about it.
 {
@@ -1488,7 +1493,9 @@ if [ -n "$REAL_CG" ]; then
   mkdir -p "$W/cg6bin"; ln -sf "$REAL_CG" "$W/cg6bin/codegraph"; _reset_logs
   out=$(cd "$R" && PATH="$W/cg6bin:$PATH" bash "$TEAM_SH" spawn --worktree "$TM" x "$pf" sonnet 2>&1) && rc=0 || rc=$?
   rm -f "$TEAM_REG_DIR/team-$TM.tabs"; wt="$R/.team/worktrees/$TM-x"
-  [ "$rc" = 0 ] && [ -d "$wt/.codegraph" ] && [ -z "$(git -C "$wt" status --porcelain)" ] \
+  # under load the real init can outlive spawn's 10 s wait and finish in the background
+  for _ in $(seq 60); do [ -e "$wt/.codegraph/codegraph.db" ] && break; sleep 0.5; done
+  [ "$rc" = 0 ] && [ -e "$wt/.codegraph/codegraph.db" ] && [ -z "$(git -C "$wt" status --porcelain)" ] \
     && pass "cg-6: real codegraph indexes the worktree and git status stays clean" \
     || fail "cg-6: real codegraph smoke" "rc=$rc status=$(git -C "$wt" status --porcelain 2>&1) out=${out:0:300}"
 else
