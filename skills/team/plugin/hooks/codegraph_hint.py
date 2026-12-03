@@ -83,11 +83,13 @@ def indexed(cwd, db, scratch):
         pass
     import subprocess
     try:
-        out = subprocess.run(["codegraph", "files", "--format", "flat", "--no-metadata", "-p", cwd],
-                             capture_output=True, text=True, timeout=5).stdout
+        res = subprocess.run(["codegraph", "files", "--format", "flat", "--no-metadata", "-p", cwd],
+                             capture_output=True, text=True, timeout=5)
     except (OSError, subprocess.SubprocessError):
         return set()
-    files = {ln.strip() for ln in out.splitlines() if ln.startswith("  ") and ln.strip()}
+    if res.returncode != 0:
+        return set()
+    files = {ln.strip() for ln in res.stdout.splitlines() if ln.startswith("  ") and ln.strip()}
     tmp = "%s.%d" % (cache, os.getpid())
     open(tmp, "w").write(stamp + "\n" + "\n".join(sorted(files)))
     os.replace(tmp, cache)  # atomic: a concurrent hook never reads a half-written list

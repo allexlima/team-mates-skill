@@ -352,6 +352,13 @@ done
 rm -f "$W/cg/scratch"/cg-*
 printf '[]' | PATH="$W/cg/bin:$PATH" TEAM_SCRATCH="$W/cg/scratch" python3 -I "$G"
 check "codegraph hint: non-object payload exits 0" '[ $? = 0 ]'
+rm -f "$W/cg/scratch"/cg-* "$W/cg/runs"
+mkdir -p "$W/cg/failbin"
+printf '#!/bin/sh\necho locked >&2\nexit 1\n' > "$W/cg/failbin/codegraph"; chmod +x "$W/cg/failbin/codegraph"
+o=$(printf '{"cwd":"%s","tool_name":"Read","tool_input":{"file_path":"%s/src/app.py"}}' "$W/cg/proj" "$W/cg/proj" | PATH="$W/cg/failbin:$PATH" TEAM_SCRATCH="$W/cg/scratch" python3 -I "$G")
+check "codegraph hint: failed codegraph run is silent" '[ -z "$o" ]'
+o=$(hint Read "{\"file_path\":\"$W/cg/proj/src/app.py\"}")
+check "codegraph hint: failed run not cached, next run reminds" '[ -n "$o" ]'
 GS="$P/hooks/codegraph_hint.sh"
 wrap() { # $1 process cwd -> hook stdout via the sh fast path
   printf '{"cwd":"%s","tool_name":"Read","tool_input":{"file_path":"%s/src/app.py"}}' "$W/cg/proj" "$W/cg/proj" \
