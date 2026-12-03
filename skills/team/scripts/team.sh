@@ -32,7 +32,9 @@
 #                            Also removes its finished teammates' scratch dirs, system prompts and unrun launchers in the registry dir
 #   team.sh finish <team> <role> -> after the lead received a teammate's report: mark its row finished (session id
 #                                  and cwd kept), then close its pane. exit 2 refused, nothing changed: the report did
-#                                  not grow since spawn or gained no new PARALLELISM: line, tasks.md lacks
+#                                  not grow since spawn or gained no new PARALLELISM: line, its latest PARALLELISM:
+#                                  line names fewer than 2 subagents (first whole number on it, digits or one..ten)
+#                                  and has no `serial: <why>`, tasks.md lacks
 #                                  "- [x] <team>-<role>:" (or, for backlog lines "- [ ] T<n> <team>-<role>: ...",
 #                                  one is still open), or its --worktree has uncommitted changes; exit 3 not
 #                                  recorded; exit 1 the close failed (row stays finished; re-run to retry). Once the
@@ -948,6 +950,17 @@ if [ "$sub" = finish ]; then
       echo "finish: refused: $rep did not grow since $title was spawned (recorded $bb bytes, now $size): no new report this round" >&2; exit 2; }
     [ "$np" -gt "$bn" ] || {
       echo "finish: refused: $rep has no new PARALLELISM: section this round ($bn at spawn, $np now): report incomplete or still being written" >&2; exit 2; }
+    # The round must show its parallel work: the latest PARALLELISM: line names 2+ subagents (the first
+    # whole number on it, digits or one..ten; "T1" is not a number), or says why not with `serial:`.
+    last=$(grep -E "$_trailer" "$rep" | tail -1)
+    if ! grep -qi 'serial:' <<<"$last"; then
+      nsub=$(python3 -c 'import re,sys
+w=dict(zip("one two three four five six seven eight nine ten".split(),range(1,11)))
+m=re.search(r"\b(\d+|"+"|".join(w)+r")\b",sys.argv[1].split(":",1)[1].lower())
+print(0 if not m else w.get(m.group(1)) or int(m.group(1)))' "$last")
+      [ "$nsub" -ge 2 ] || {
+        echo "finish: refused: the latest PARALLELISM: line in $rep reports $nsub subagent(s); name at least 2, or add \`serial: <why>\` to that line" >&2; exit 2; }
+    fi
     ts=$(_tasks_state "$rd/tasks.md" "$title")
     case $ts in
       done) ;;
