@@ -29,6 +29,7 @@
 #                            `git cherry` finds no commit missing from the integration branch (a squash merge
 #                            counts). Kept: main, master, dev, origin/HEAD, the integration branch, the checked-out
 #                            branch, an OPEN PR's branch, any branch with commits the integration branch lacks.
+#                            A worktree whose teammate is live is kept, with its branch.
 #                            Also removes its finished teammates' scratch dirs, system prompts and unrun launchers in the registry dir
 #   team.sh finish <team> <role> -> after the lead received a teammate's report: mark its row finished (session id
 #                                  and cwd kept), then close its pane. exit 2 refused, nothing changed: the report did
@@ -1318,9 +1319,10 @@ if [ "$rundir" != - ] && [ -f "$plugin/hooks/hooks.json" ]; then
   # The fence (plugin/hooks/fence.py): its dir and scratch dir, but in the run dir only its own files.
   # Single-quoted, not %q: tmux runs the command in the user's shell, and zsh expands an unquoted
   # `=word` after a `:` in an assignment (=cmd -> its path), which %q leaves bare.
-  # Sibling worktrees are excluded; a build run's own worktree is a root nested inside that exclusion,
-  # so the fence keeps it editable.
-  fr="$dir:$scratch:-$rundir:=$rundir/reports/$role.md:=$rundir/status/$role.txt:=$rundir/tasks.md:-$(_root)/.team/worktrees"
+  # A teammate in the main checkout gets sibling worktrees excluded; one in its own worktree (--worktree
+  # or resumed there) needs no exclusion, its siblings are already outside its roots.
+  fr="$dir:$scratch:-$rundir:=$rundir/reports/$role.md:=$rundir/status/$role.txt:=$rundir/tasks.md"
+  wts="$(_root)/.team/worktrees"; case $dir/ in "$wts"/*) ;; *) fr+=":-$wts" ;; esac
   sq="'\\''"; envs+=" TEAM_FENCE_ROOTS='${fr//\'/$sq}'"
   plugarg=" --plugin-dir=$(printf %q "$(cd "$plugin" && pwd)")"
 elif [ "$rundir" = - ]; then
