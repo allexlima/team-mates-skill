@@ -6,15 +6,25 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `spawn` indexes each teammate's checkout with codegraph when it is installed;
+  a failure or a run past 10 s never blocks the spawn.
+
 ### Changed
 
+- `clean` deletes a merged teammate branch locally, on the no-mistakes gate and
+  on origin; protected, open-PR and unmerged branches stay. `finish` removes
+  nothing, so `spawn --resume` keeps its working directory.
+- The fence keeps a teammate in the main checkout out of sibling worktrees.
+- `spawn` refuses a `<team>-<role>` title another team holds in the project.
 - CI runs each gate suite as its own named step with a 6-minute timeout and
   prints its duration, and the job times out at 12 minutes, so a hung suite
   fails under its own name instead of a silent 15-minute cancel.
 - When `codegraph` is installed, the lead and teammates use it for code questions
   before grep or Read, and each report gains a `CODEGRAPH:` line.
 - Teammates run at least 2 subagents per task; a report's `PARALLELISM:` line must
-  show 2 or more, or say `serial: <why>`.
+  show 2 or more, or say `serial: <why>`, and `finish` refuses one that does neither.
 
 ## [0.2.2] - 2026-12-02
 

@@ -61,6 +61,7 @@ esac
 SH
 chmod +x "$W/bin/cmux"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$W/bin/claude"; chmod +x "$W/bin/claude"
+printf '#!/bin/sh\nexit 0\n' > "$W/bin/codegraph"; chmod +x "$W/bin/codegraph"; cp "$W/bin/codegraph" "$W/realbin/codegraph"
 ORIG_PATH=$PATH
 export PATH="$W/bin:$PATH" TMUX_LOG CMUX_LOG
 unset TEAM_MEMBER CMUX_WORKSPACE_ID CMUX_SURFACE_ID
@@ -100,7 +101,7 @@ grep -qE '^new-window -d -n x3-a ' "$TMUX_LOG" && pass "X3: --tabs opens a tmux 
   || fail "X3: tabs" "o=$o log=$(cat "$TMUX_LOG")"
 
 # X4: finish and close kill the pane
-printf '# R\nPARALLELISM: none\n' > "$RUN/reports/a.md"; printf -- '- [x] x1-a: done\n' >> "$RUN/tasks.md"
+printf '# R\nPARALLELISM: 2 subagents\n' > "$RUN/reports/a.md"; printf -- '- [x] x1-a: done\n' >> "$RUN/tasks.md"
 : > "$TMUX_LOG"; o=$(cd "$R" && bash "$TEAM_SH" finish x1 a 2>&1); rc=$?
 grep -qE "^kill-pane -t $pa$" "$TMUX_LOG" && [ $rc = 0 ] \
   && pass "X4: finish kills the teammate's tmux pane" || fail "X4: finish" "rc=$rc o=$o log=$(cat "$TMUX_LOG")"
