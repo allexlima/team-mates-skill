@@ -10,6 +10,8 @@ All notable changes to this project are recorded here. The format follows
 
 - `spawn` indexes each teammate's checkout with codegraph when it is installed;
   a failure or a run past 10 s never blocks the spawn.
+- A PreToolUse hook reminds a teammate to use codegraph before Read, Grep or Glob on
+  an indexed file. It runs for teammates only and stays silent when codegraph is missing.
 
 ### Changed
 
@@ -21,6 +23,8 @@ All notable changes to this project are recorded here. The format follows
 - CI runs each gate suite as its own named step with a 6-minute timeout and
   prints its duration, and the job times out at 12 minutes, so a hung suite
   fails under its own name instead of a silent 15-minute cancel.
+- `.no-mistakes.yaml` sets the gate's test command, so the gate no longer asks an
+  agent to pick one.
 - When `codegraph` is installed, the lead and teammates use it for code questions
   before grep or Read, and each report gains a `CODEGRAPH:` line.
 - Teammates run at least 2 subagents per task; a report's `PARALLELISM:` line must

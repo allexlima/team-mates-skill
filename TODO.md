@@ -71,6 +71,9 @@ Reported by tm2-hooks (`feat/hook-spawn`, `feat/hook-fence`); the fence list was
 - [ ] `plugin/hooks/codegraph_hint.py` does not cache a failed or timed-out `codegraph files`
       (deliberately, so a later success is picked up). A slow or locked index therefore adds up
       to 5 s to every Read, Grep and Glob. Fix: a short negative cache.
+- [ ] `clean` keeps a teammate branch that was fast-forward merged and has no commit of its own,
+      because the merge check cannot tell it from a branch that never moved. Fix: record the
+      base commit at spawn and compare against it.
 - [ ] The same hook keys its file-list cache on `codegraph.db`'s mtime alone, but the index is
       WAL, so new files can go unreminded until a checkpoint. Fix: use the newer of the db and
       db-wal mtimes.
