@@ -355,10 +355,7 @@ A bad dir (not a real directory you own with mode 700, or a symlink) exits 3 wit
   1M for a `[1m]` model). Try it with no team: `python3 scripts/monitor_tui.py --demo` (or
   `uv run --script scripts/monitor_tui.py --demo` when only uv is installed).
 - Say "shut down the team" to close all teammate panes/tabs (the run record stays;
-  clean worktrees are removed; a removed worktree's branch is deleted locally, on the
-  no-mistakes gate and on origin once merged, while main/master/dev, the integration
-  branch, an open PR's branch and unmerged ones stay; a live teammate's worktree stays).
-  `finish` does the same for a merged `--worktree` teammate. `team.sh clean <team>` removes only
+  clean worktrees are removed, branches and PRs stay). `team.sh clean <team>` removes only
   worktrees that team spawned: each records its team at spawn, and the record survives
   `close`, so `clean foo` keeps `foo-bar`'s worktrees (it prints `kept <wt> (team foo-bar's)`).
   Worktrees spawned before v0.2.2 have no record and still follow the registry rule.
@@ -422,8 +419,7 @@ available and fit the run; `--no-caveman` and `--no-gate` are the opt-outs.
     and a flag when a subagent raised it) in `.team/runs/<run>/events/<role>.jsonl`. Tool
     input, prompts, messages and agent ids are never recorded.
   - PreToolUse fence, enforced even in auto mode. It blocks Edit/Write/MultiEdit/
-    NotebookEdit outside the teammate's worktree (on a non-build run, its own dir, with the
-    team's worktrees under `.team/worktrees/` excluded), its
+    NotebookEdit outside the teammate's worktree (on a non-build run, its own dir), its
     private scratch dir (`$TEAM_SCRATCH`) and, inside the run dir, its own report, status
     file and `tasks.md`. Other teammates' reports, prompts and status files are denied, and
     `/tmp` and `~/.claude` (memory, plans) are off limits. On a non-build run the run dir sits
