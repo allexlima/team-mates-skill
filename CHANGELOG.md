@@ -6,6 +6,8 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-08
+
 ### Added
 
 - `spawn` indexes each teammate's checkout with codegraph when it is installed;
@@ -223,7 +225,8 @@ then this release's fixes and the new contributor flow.
 - Tool-list flags are passed as `--flag=value`, so a variadic flag can no
   longer swallow the prompt.
 
-[Unreleased]: https://github.com/allexlima/team-mates-skill/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/allexlima/team-mates-skill/compare/v0.2.3...HEAD
+[0.2.3]: https://github.com/allexlima/team-mates-skill/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/allexlima/team-mates-skill/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/allexlima/team-mates-skill/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/allexlima/team-mates-skill/compare/v0.1.1...v0.2.0
