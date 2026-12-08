@@ -22,15 +22,26 @@
 #                            Rows of other projects are never shown or touched; live rows with no root (legacy) are only counted, never named or closed.
 #                            exit 1 if one could not be closed
 #   team.sh gate-init     -> sets up the no-mistakes gate for this repo (needs an "origin" remote)
-#   team.sh clean <team>  -> removes the team's worktrees that have no uncommitted changes (branches kept; a
-#                            worktree belongs to the team spawn recorded in its git admin dir, which survives close),
-#                            and its finished teammates' scratch dirs, system prompts and unrun launchers in the registry dir
+#   team.sh clean <team>  -> removes the team's worktrees that have no uncommitted changes (a worktree belongs to
+#                            the team spawn recorded in its git admin dir, which survives close) and deletes each
+#                            removed worktree's branch once merged: locally, on the no-mistakes gate and on origin.
+#                            Merged = the integration branch (the PR's base when gh reports it MERGED, else
+#                            origin/HEAD) holds the branch, or merging it in leaves its tree unchanged (a squash
+#                            merge counts; needs git 2.38+, else kept), and the branch has a commit of its own.
+#                            Each remote copy goes only if its own tip passes the same test (origin: with a lease).
+#                            Kept: main, master, dev, origin/HEAD, the integration branch, the checked-out branch,
+#                            an OPEN PR's branch, any branch with a change the integration branch lacks.
+#                            A worktree whose teammate is live is kept, with its branch.
+#                            Also removes its finished teammates' scratch dirs, system prompts and unrun launchers in the registry dir
 #   team.sh finish <team> <role> -> after the lead received a teammate's report: mark its row finished (session id
 #                                  and cwd kept), then close its pane. exit 2 refused, nothing changed: the report did
-#                                  not grow since spawn or gained no new PARALLELISM: line, tasks.md lacks
+#                                  not grow since spawn or gained no new PARALLELISM: line, its latest PARALLELISM:
+#                                  line names fewer than 2 subagents (first whole number on it, digits or one..ten)
+#                                  and has no `serial: <reason>` (serial: as a word, then text), tasks.md lacks
 #                                  "- [x] <team>-<role>:" (or, for backlog lines "- [ ] T<n> <team>-<role>: ...",
 #                                  one is still open), or its --worktree has uncommitted changes; exit 3 not
-#                                  recorded; exit 1 the close failed (row stays finished; re-run to retry)
+#                                  recorded; exit 1 the close failed (row stays finished; re-run to retry). finish never
+#                                  removes a worktree or deletes a branch (`spawn --resume` needs the cwd); clean does
 #   team.sh show <team> <role>  -> bring a teammate's pane to the front and focus it (a --tabs teammate is first
 #                                  moved out of your pane into its own); exit 3 finished, gone or not recorded,
 #                                  exit 1 cmux could not resolve its pane (it may still be running)
@@ -96,7 +107,9 @@
 # spawn checks before opening anything: the prompt file is readable (made absolute), the role is
 # kebab-case (no leading, trailing or double hyphen) and not the reserved name `monitor`, and the model is listed. Under a lock it then
 # drops registry rows whose pane is gone (finished rows are kept), refuses a live teammate with the same
-# title unless --replace (which closes the old one first), and refuses a 9th live teammate (exit 4).
+# title unless --replace (which closes the old one first), refuses a title another team holds in this
+# project (exit 2: team foo's role bar-x and team foo-bar's role x share foo-bar-x; the worktree's
+# team-owner marker, else the other team's registry row, decides), and refuses a 9th live teammate (exit 4).
 # A finished row with the same title is superseded by the new session and dropped. The monitor
 # pane (layout dash) does not count toward the 8.
 # Every pane/tab is titled <team>-<role> (Claude's own terminal-title updates are disabled so it sticks),
@@ -180,6 +193,97 @@ _secret_lines() { sed -E 's/(^|[^A-Za-z0-9._%+-])git@/\1git /g' | grep -nEi -- "
 # porcelain row is always the main worktree). Outside git, `git` fails, pipefail makes the
 # pipeline fail, and it falls back to $PWD.
 _root() { git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p' || pwd; }
+
+# A teammate branch is merged when nothing in it is missing from its integration branch (the PR's
+# base when `gh` reports the PR MERGED, else the default branch, origin/HEAD). _in_ref decides: the
+# branch is in it, or merging it in changes nothing (squash merges count). Protected names, an OPEN
+# PR, a change the integration branch lacks, or no commit of its own keep it. Returns 0 when
+# <branch> may go; sets _integ and _iref (the ref compared with), or _why on a keep.
+_merged() {  # <root> <branch>
+  local root=$1 b=$2 def cur st='' base='' ref tip
+  _integ='' _iref='' _why=''
+  def=$(git -C "$root" symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null || true); def=${def#origin/}
+  cur=$(git -C "$root" branch --show-current 2>/dev/null || true)
+  case " main master dev $def $cur " in *" $b "*) _why=protected; return 1 ;; esac
+  if command -v gh >/dev/null 2>&1; then
+    read -r st base < <(cd "$root" && GH_PROMPT_DISABLED=1 gh pr view "$b" --json state,baseRefName \
+      -q '.state+" "+.baseRefName' 2>/dev/null) || true
+  fi
+  [ "$st" != OPEN ] || { _why="open PR"; return 1; }
+  _integ=$def; [ "$st" = MERGED ] && [ -n "$base" ] && _integ=$base
+  [ -n "$_integ" ] || { _why="no integration branch (origin/HEAD unset)"; return 1; }
+  [ "$_integ" != "$b" ] || { _why=protected; return 1; }
+  # The merge happened on origin: compare with its copy, fetched now, when there is one.
+  GIT_TERMINAL_PROMPT=0 git -C "$root" fetch -q origin "$_integ" 2>/dev/null || true
+  ref=$_integ; git -C "$root" rev-parse -q --verify "refs/remotes/origin/$_integ" >/dev/null && ref="origin/$_integ"
+  # A branch whose tip sits on the integration branch's own line (it was cut there and never got a
+  # commit: a review-only teammate) has nothing of its own to count as merged.
+  tip=$(git -C "$root" rev-parse -q --verify "refs/heads/$b^{commit}") || { _why="no such branch"; return 1; }
+  if git -C "$root" rev-list --first-parent "$ref" 2>/dev/null | grep -qx "$tip"; then _why="no commit of its own"; return 1; fi
+  _in_ref "$root" "$ref" "refs/heads/$b" || { _why="changes not in $_integ"; return 1; }
+  _iref=$ref
+}
+
+# 0 when <commit> adds nothing to <ref>: it is an ancestor, or merging it into <ref> leaves <ref>'s tree
+# unchanged (a squash or rebase merge). Exact, unlike git cherry, whose patch-ids ignore whitespace.
+# Needs `git merge-tree --write-tree` (git 2.38+); without it, or on a conflict, the answer is no.
+_in_ref() {  # <root> <ref> <commit>
+  local t
+  git -C "$1" merge-base --is-ancestor "$3" "$2" 2>/dev/null && return 0
+  t=$(git -C "$1" merge-tree --write-tree "$2" "$3" 2>/dev/null) || return 1
+  [ -n "$t" ] && [ "${t%%$'\n'*}" = "$(git -C "$1" rev-parse "$2^{tree}" 2>/dev/null)" ]
+}
+
+# Delete a merged branch locally, on the no-mistakes gate (a local bare repo: its ref is dropped
+# directly, so the gate's push hook never sees a delete) and on origin when GitHub left it there.
+_drop_branch() {  # <root> <branch>  (after _merged said yes and its worktree is gone)
+  local root=$1 b=$2 url tip
+  git -C "$root" branch -q -d -- "$b" 2>/dev/null || git -C "$root" branch -q -D -- "$b" 2>/dev/null \
+    || { echo "kept branch $b (git would not delete it; checked out somewhere?)"; return 0; }
+  echo "deleted branch $b (merged into $_integ)"
+  # A remote copy goes only when its own tip is merged too (it may hold commits pushed from elsewhere).
+  if url=$(git -C "$root" remote get-url no-mistakes 2>/dev/null) && [ -d "$url" ] \
+    && tip=$(git --git-dir="$url" rev-parse -q --verify "refs/heads/$b^{commit}"); then
+    if { git -C "$root" cat-file -e "$tip^{commit}" 2>/dev/null || git -C "$root" fetch -q "$url" "$tip" 2>/dev/null; } && _in_ref "$root" "$_iref" "$tip"; then
+      git --git-dir="$url" update-ref -d "refs/heads/$b" "$tip" && echo "deleted $b on the no-mistakes gate"
+      git -C "$root" update-ref -d "refs/remotes/no-mistakes/$b" 2>/dev/null || true
+    else echo "kept $b on the no-mistakes gate (commits not in $_integ)"; fi
+  fi
+  if tip=$(GIT_TERMINAL_PROMPT=0 git -C "$root" ls-remote -q origin "refs/heads/$b" 2>/dev/null | awk 'NR==1{print $1}') && [ -n "$tip" ]; then
+    if ! { { git -C "$root" cat-file -e "$tip^{commit}" 2>/dev/null || GIT_TERMINAL_PROMPT=0 git -C "$root" fetch -q origin "$tip" 2>/dev/null; } && _in_ref "$root" "$_iref" "$tip"; }; then
+      echo "kept $b on origin (commits not in $_integ)"
+    elif GIT_TERMINAL_PROMPT=0 git -C "$root" push -q --force-with-lease="refs/heads/$b:$tip" origin --delete "refs/heads/$b" 2>/dev/null; then echo "deleted $b on origin"
+    else echo "warn: could not delete $b on origin; delete it there by hand" >&2; fi
+  fi
+}
+
+# Index <dir> for codegraph when it is installed, so the teammate starts on a current index: a fresh
+# --worktree gets its own (init), a shared checkout syncs the index at <dir> or an ancestor (the
+# one codegraph resolves), and inits only when there is none. An index is .codegraph/codegraph.db,
+# so ~/.codegraph (codegraph's own config) is not mistaken for one. --local-only makes .codegraph/
+# ignore itself, so the index never shows in git status. Indexing must never cost a teammate its
+# start: a failure is one warning line, and after 10 s spawn stops waiting and leaves the run to
+# finish in the background.
+_codegraph_index() {  # <dir> <init|auto>
+  command -v codegraph >/dev/null 2>&1 || return 0
+  local d=$1 p pid end=$((SECONDS + 10)) rc=0 args=(init -y --local-only "$1")
+  if [ "$2" = auto ]; then
+    p=$(cd "$d" 2>/dev/null && pwd -P) || p=/
+    while :; do
+      [ -f "$p/.codegraph/codegraph.db" ] && { args=(sync -q "$d"); break; }
+      [ "$p" = / ] && break
+      p=$(dirname "$p")
+    done
+  fi
+  codegraph "${args[@]}" >/dev/null 2>&1 </dev/null & pid=$!
+  while kill -0 "$pid" 2>/dev/null && [ "$SECONDS" -lt "$end" ]; do sleep 0.1; done
+  if kill -0 "$pid" 2>/dev/null; then
+    echo "warn: codegraph ${args[0]} still running after 10s for $d; left to finish in the background" >&2
+    return 0
+  fi
+  wait "$pid" || rc=$?
+  [ "$rc" = 0 ] || echo "warn: codegraph ${args[0]} failed (exit $rc) for $d; the teammate starts without a fresh index" >&2
+}
 _roles_lib() { echo "${TEAM_ROLES_DIR:-$HOME/.claude/team/roles}"; }
 # The caveman style's SKILL.md, from wherever the agent can have it: project skills, user skills,
 # ~/.agents (npx skills), then any installed plugin's skills/caveman (or caveman-mode). Exit 1 if none.
@@ -672,7 +776,11 @@ if [ "$sub" = clean ]; then
     if [ -n "$owner" ]; then [ "$owner" = "$team" ] || { echo "kept $wt (team $owner's)"; continue; }
     elif [ -f "$reg" ]; then grep -qxF -- "$t" <<<"$mine" || continue
     elif grep -qxF -- "$t" <<<"$others"; then echo "kept $wt (another team's)"; continue; fi
+    if [ -f "$reg" ] && awk -v t="$t" '$4==t && $9!="finished" {f=1} END{exit !f}' "$reg"; then
+      echo "kept $wt (its teammate is live)"; continue; fi
+    b=$(git -C "$wt" branch --show-current 2>/dev/null || true)
     if git -C "$root" worktree remove "$wt" 2>/dev/null; then echo "removed $wt"
+      if [ -n "$b" ]; then if _merged "$root" "$b"; then _drop_branch "$root" "$b"; else echo "kept branch $b ($_why)"; fi; fi
     else echo "kept $wt (uncommitted changes)"; fi
   done
   # Finished teammates' scratch dirs and system prompts go too, by the titles in this team's own
@@ -840,6 +948,17 @@ if [ "$sub" = finish ]; then
       echo "finish: refused: $rep did not grow since $title was spawned (recorded $bb bytes, now $size): no new report this round" >&2; exit 2; }
     [ "$np" -gt "$bn" ] || {
       echo "finish: refused: $rep has no new PARALLELISM: section this round ($bn at spawn, $np now): report incomplete or still being written" >&2; exit 2; }
+    # The round must show its parallel work: the latest PARALLELISM: line names 2+ subagents (the first
+    # whole number on it, digits or one..ten; "T1" is not a number), or says why not with `serial:`.
+    last=$(grep -E "$_trailer" "$rep" | tail -1)
+    if ! grep -qiE '(^|[^[:alnum:]])serial:[[:space:]]*[^[:space:]]' <<<"$last"; then
+      nsub=$(python3 -c 'import re,sys
+w=dict(zip("one two three four five six seven eight nine ten".split(),range(1,11)))
+m=re.search(r"\b(\d+|"+"|".join(w)+r")\b",sys.argv[1].split(":",1)[1].lower())
+print(0 if not m else w.get(m.group(1)) or int(m.group(1)))' "$last")
+      [ "$nsub" -ge 2 ] || {
+        echo "finish: refused: the latest PARALLELISM: line in $rep reports $nsub subagent(s); name at least 2, or add \`serial: <why>\` to that line" >&2; exit 2; }
+    fi
     ts=$(_tasks_state "$rd/tasks.md" "$title")
     case $ts in
       done) ;;
@@ -1061,6 +1180,23 @@ fi
 _lock "$reg"
 
 _reg_prune "$reg"
+# A title is <team>-<role> and team slugs may hold hyphens, so team foo's role bar-x and team foo-bar's
+# role x share one title: one worktree dir, branch, scratch dir and SendMessage name. The team that
+# claimed it first in this project keeps it (its worktree's team-owner marker, else its registry row).
+clash='' cwt="$(_root)/.team/worktrees/$title"
+if [ -d "$cwt" ]; then
+  clash=$(cat "$(git -C "$cwt" rev-parse --absolute-git-dir 2>/dev/null)/team-owner" 2>/dev/null || true)
+  [ "$clash" != "$team" ] || clash=
+fi
+if [ -z "$clash" ]; then
+  for f in "$(_reg_dir)"/team-*.tabs; do
+    [ -f "$f" ] && [ "$f" != "$reg" ] || continue
+    if awk -v t="$title" -v r="$(_root)" '$4==t && $8==r {f=1} END{exit !f}' "$f"; then
+      clash=${f##*/team-}; clash=${clash%.tabs}; break
+    fi
+  done
+fi
+[ -z "$clash" ] || { echo "$title is already team $clash's teammate here (a title is <team>-<role>); pick another role name" >&2; exit 2; }
 # --resume continues the session recorded for this title (normally a finished row), in the cwd it
 # was started in: transcripts are keyed by cwd, so it is read from the row, never recomputed.
 if [ -n "$resume" ]; then
@@ -1101,7 +1237,7 @@ elif [ -n "$worktree" ]; then
   git check-ref-format --branch "$branch" >/dev/null || { echo "invalid branch name: $branch" >&2; exit 2; }
   dir="$root/.team/worktrees/$team-$role"
   if [ ! -d "$dir" ]; then
-    # `clean` keeps the branch, so a respawn reuses it instead of failing on `-b`.
+    # `clean` keeps an unmerged branch, so a respawn reuses it instead of failing on `-b`.
     if git -C "$root" show-ref -q --verify "refs/heads/$branch"; then
       git -C "$root" worktree add -q "$dir" "$branch"
     else
@@ -1137,6 +1273,7 @@ with open(tmp, "w", encoding="utf-8") as f:
 os.replace(tmp, p)
 PY
 fi
+_codegraph_index "$dir" "$([ -n "$worktree" ] && [ -z "$resume" ] && echo init || echo auto)"
 cavefile=$(_caveman_file) || cavefile=
 rulesfile="$here/../references/teammate-rules.md"
 # claude keeps only the LAST --append-system-prompt-file, so these are concatenated
@@ -1156,7 +1293,8 @@ python3 -c 'import os,sys; os.replace(sys.argv[1], sys.argv[2])' "$sptmp" "$sysp
   || { rm -f "$sptmp"; echo "team.sh: refused: cannot replace $sysprompt (is it another user's file?)" >&2; exit 2; }
 envs="CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1 CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS=4 TEAM_MEMBER=$(printf %q "$title")"
 [ "$submodel" != - ] && envs+=" CLAUDE_CODE_SUBAGENT_MODEL=$(printf %q "$submodel")"
-# Session-only hook plugin (../plugin): an event log for `status` and a PreToolUse fence. It goes in
+# Session-only hook plugin (../plugin): an event log for `status` (event.sh), a PreToolUse fence
+# (fence.py) and a PreToolUse codegraph reminder (codegraph_hint.sh/.py, never a deny). It goes in
 # with --plugin-dir, never --settings: cmux already passes --settings and a second one replaces it
 # (last wins), dropping cmux's own hooks. Needs a run dir for the event log; skipped without one.
 plugin="$here/../plugin" plugarg=
@@ -1171,7 +1309,10 @@ if [ "$rundir" != - ] && [ -f "$plugin/hooks/hooks.json" ]; then
   # The fence (plugin/hooks/fence.py): its dir and scratch dir, but in the run dir only its own files.
   # Single-quoted, not %q: tmux runs the command in the user's shell, and zsh expands an unquoted
   # `=word` after a `:` in an assignment (=cmd -> its path), which %q leaves bare.
+  # A teammate in the main checkout gets sibling worktrees excluded; one in its own worktree (--worktree
+  # or resumed there) needs no exclusion, its siblings are already outside its roots.
   fr="$dir:$scratch:-$rundir:=$rundir/reports/$role.md:=$rundir/status/$role.txt:=$rundir/tasks.md"
+  wts="$(_root)/.team/worktrees"; case $dir/ in "$wts"/*) ;; *) fr+=":-$wts" ;; esac
   sq="'\\''"; envs+=" TEAM_FENCE_ROOTS='${fr//\'/$sq}'"
   plugarg=" --plugin-dir=$(printf %q "$(cd "$plugin" && pwd)")"
 elif [ "$rundir" = - ]; then

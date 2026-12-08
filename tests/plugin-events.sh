@@ -71,6 +71,8 @@ for e,gs in h.items():
     for c in g["hooks"]:
       if "fence.py" in c["command"]:
         assert e=="PreToolUse" and g["matcher"]=="Edit|Write|MultiEdit|NotebookEdit|Bash", g; continue
+      if "codegraph_hint.sh" in c["command"]:
+        assert e=="PreToolUse" and g["matcher"]=="Read|Grep|Glob|Bash|mcp__.*codegraph.*", g; continue
       assert c["command"]==f"\"${{CLAUDE_PLUGIN_ROOT}}/hooks/event.sh\" {e}", c
 PY'
 # Real PreToolUse key order (captured from CLI 2.1.323): nested "effort" object before tool_name.
@@ -110,6 +112,15 @@ fi
 check "fence: dir root outside exclusion still allowed" '[ "$(fence "$R3" "{\"file_path\":\"$W/wt/sub/a.txt\"}")" = allow ]'
 check "fence: exact root that is a dir grants nothing" '[ "$(fence "=$W/run" "{\"file_path\":\"$W/run/x.md\"}")" = deny ]'
 check "fence: exact root symlinked elsewhere denied" '[ "$(fence "=$W/run/link.md" "{\"file_path\":\"$W/run/link.md\"}")" = deny ]'
+# Sibling worktrees: on a non-build run the dir root is the project root, which holds .team/worktrees.
+# An exclusion of that dir must deny other teammates' worktrees but not a root nested inside it (own worktree).
+mkdir -p "$W/proj/.team/worktrees/me" "$W/proj/.team/worktrees/other"
+R4="$W/proj:-$W/proj/.team/worktrees"
+check "fence: sibling worktree under excluded dir denied" '[ "$(fence "$R4" "{\"file_path\":\"$W/proj/.team/worktrees/other/a.txt\"}")" = deny ]'
+check "fence: project file outside the worktrees dir still allowed" '[ "$(fence "$R4" "{\"file_path\":\"$W/proj/src.txt\"}")" = allow ]'
+R5="$R4:$W/proj/.team/worktrees/me"
+check "fence: own worktree nested in the excluded dir allowed" '[ "$(fence "$R5" "{\"file_path\":\"$W/proj/.team/worktrees/me/a.txt\"}")" = allow ]'
+check "fence: sibling denied when own worktree is a root too" '[ "$(fence "$R5" "{\"file_path\":\"$W/proj/.team/worktrees/other/a.txt\"}")" = deny ]'
 check "fence: set but no usable root denies" '[ "$(fence "rel/x:=rel/y" "{\"file_path\":\"$W/wt/sub/a.txt\"}")" = deny ]'
 check "fence: non-object payload = allow" '[ "$(printf "[]" | TEAM_FENCE_ROOTS="$R2" python3 -I "$F"; echo "rc=$?")" = "rc=0" ]'
 
@@ -294,5 +305,83 @@ check "row: no log: old inference, dashes in event fields" '[ "$(f 3)" = STALLED
 printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' q d1-q PERMISSION investigating x 1 - 30 2 PERMISSION 7 Bash > "$W/recs"
 js=$(bash -c '. "$1"; _st_json "$2" "$3/none.tabs" d1 < "$3/recs"' _ "$LIB" "$RUN" "$W")
 check "status --json: event_state, event_age_s, open_tool" 'python3 -I -c "import json,sys; m=json.loads(sys.argv[1])[\"teammates\"][0]; sys.exit(not (m[\"event_state\"]==\"PERMISSION\" and m[\"event_age_s\"]==7 and m[\"open_tool\"]==\"Bash\" and list(m)[-6:-3]==[\"event_state\",\"event_age_s\",\"open_tool\"]))" "$js"'
+
+# --- codegraph reminder (codegraph_hint.py) ---------------------------------
+# Fake codegraph on PATH: `files` prints a flat list and counts its runs; the index is a
+# .codegraph/codegraph.db file in cwd. The hook never denies and says nothing without an index.
+G="$P/hooks/codegraph_hint.py"
+mkdir -p "$W/cg/bin" "$W/cg/proj/.codegraph" "$W/cg/proj/src" "$W/cg/scratch" "$W/cg/noidx"
+: > "$W/cg/proj/.codegraph/codegraph.db"
+cat > "$W/cg/bin/codegraph" <<SH
+#!/bin/sh
+echo run >> "$W/cg/runs"
+printf 'Files (2):\n\n  src/app.py\n  ci.yml\n'
+SH
+chmod +x "$W/cg/bin/codegraph"
+hint() { # $1 tool, $2 tool_input json, $3 cwd (default proj) -> prints the hook's stdout
+  printf '{"cwd":"%s","tool_name":"%s","tool_input":%s}' "${3:-$W/cg/proj}" "$1" "$2" \
+    | PATH="$W/cg/bin:$PATH" TEAM_SCRATCH="$W/cg/scratch" python3 -I "$G"; }
+rm -f "$W/cg/scratch"/cg-*
+o=$(hint Read "{\"file_path\":\"$W/cg/proj/src/app.py\"}")
+check "codegraph hint: indexed file, no codegraph use yet: additionalContext, no deny" '[[ $o == *additionalContext*codegraph* && $o != *deny* ]]'
+check "codegraph hint: output is PreToolUse JSON" 'python3 -I -c "import json,sys; d=json.loads(sys.argv[1])[\"hookSpecificOutput\"]; sys.exit(d[\"hookEventName\"]!=\"PreToolUse\")" "$o"'
+o=$(hint Read "{\"file_path\":\"$W/cg/proj/src/app.py\"}")
+check "codegraph hint: next call is throttled" '[ -z "$o" ]'
+for _ in 1 2 3 4 5 6 7 8; do hint Read "{\"file_path\":\"$W/cg/proj/src/app.py\"}" >/dev/null; done
+o=$(hint Read "{\"file_path\":\"$W/cg/proj/src/app.py\"}")
+check "codegraph hint: reminds again on the 10th call" '[ -n "$o" ]'
+check "codegraph hint: file list cached, codegraph ran once" '[ "$(wc -l <"$W/cg/runs" | tr -d " ")" = 1 ]'
+o=$(hint Read "{\"file_path\":\"$W/cg/proj/run.sh\"}")
+check "codegraph hint: unindexed file (.sh) silent" '[ -z "$o" ]'
+rm -f "$W/cg/scratch"/cg-count
+o=$(hint Grep "{\"pattern\":\"x\",\"path\":\"$W/cg/proj/src\"}")
+check "codegraph hint: Grep on an indexed dir reminds" '[ -n "$o" ]'
+rm -f "$W/cg/scratch"/cg-count
+o=$(hint Glob "{\"pattern\":\"**/*.sh\"}")
+check "codegraph hint: Glob for an unindexed extension silent" '[ -z "$o" ]'
+hint Bash '{"command":"codegraph explore foo"}' >/dev/null
+rm -f "$W/cg/scratch"/cg-count
+o=$(hint Read "{\"file_path\":\"$W/cg/proj/src/app.py\"}")
+check "codegraph hint: silent once the session ran codegraph" '[ -z "$o" ]'
+rm -f "$W/cg/scratch"/cg-*
+hint mcp__codegraph__codegraph_explore '{"query":"x"}' >/dev/null
+o=$(hint Read "{\"file_path\":\"$W/cg/proj/src/app.py\"}")
+check "codegraph hint: silent once an mcp codegraph tool ran" '[ -z "$o" ]'
+rm -f "$W/cg/scratch"/cg-*
+o=$(hint Read "{\"file_path\":\"$W/cg/noidx/src/app.py\"}" "$W/cg/noidx")
+check "codegraph hint: no .codegraph index silent" '[ -z "$o" ]'
+o=$(printf '{"cwd":"%s","tool_name":"Read","tool_input":{"file_path":"%s/src/app.py"}}' "$W/cg/proj" "$W/cg/proj" | PATH=/usr/bin:/bin TEAM_SCRATCH="$W/cg/scratch" python3 -I "$G")
+check "codegraph hint: codegraph not on PATH silent" '[ -z "$o" ]'
+o=$(printf '{"cwd":"%s","tool_name":"Read","tool_input":{"file_path":"%s/src/app.py"}}' "$W/cg/proj" "$W/cg/proj" | env -u TEAM_SCRATCH PATH="$W/cg/bin:$PATH" python3 -I "$G")
+check "codegraph hint: no TEAM_SCRATCH silent" '[ -z "$o" ]'
+for bad in '{"tool_name":5,"cwd":"/x"}' '{"tool_name":"Read","cwd":5}' '{"tool_name":"Read","tool_input":null}'; do
+  rc=0; printf '%s' "$bad" | PATH="$W/cg/bin:$PATH" TEAM_SCRATCH="$W/cg/scratch" python3 -I "$G" >"$W/cg/o" 2>"$W/cg/e" || rc=$?
+  check "codegraph hint: odd payload $bad exits 0 quietly" '[ $rc = 0 ] && [ ! -s "$W/cg/e" ]'
+done
+rm -f "$W/cg/scratch"/cg-*
+printf '[]' | PATH="$W/cg/bin:$PATH" TEAM_SCRATCH="$W/cg/scratch" python3 -I "$G"
+check "codegraph hint: non-object payload exits 0" '[ $? = 0 ]'
+rm -f "$W/cg/scratch"/cg-* "$W/cg/runs"
+mkdir -p "$W/cg/failbin"
+printf '#!/bin/sh\necho locked >&2\nexit 1\n' > "$W/cg/failbin/codegraph"; chmod +x "$W/cg/failbin/codegraph"
+o=$(printf '{"cwd":"%s","tool_name":"Read","tool_input":{"file_path":"%s/src/app.py"}}' "$W/cg/proj" "$W/cg/proj" | PATH="$W/cg/failbin:$PATH" TEAM_SCRATCH="$W/cg/scratch" python3 -I "$G")
+check "codegraph hint: failed codegraph run is silent" '[ -z "$o" ]'
+o=$(hint Read "{\"file_path\":\"$W/cg/proj/src/app.py\"}")
+check "codegraph hint: failed run not cached, next run reminds" '[ -n "$o" ]'
+GS="$P/hooks/codegraph_hint.sh"
+wrap() { # $1 process cwd -> hook stdout via the sh fast path
+  printf '{"cwd":"%s","tool_name":"Read","tool_input":{"file_path":"%s/src/app.py"}}' "$W/cg/proj" "$W/cg/proj" \
+    | (cd "$1" && PATH="$W/cg/bin:$PATH" TEAM_SCRATCH="$W/cg/scratch" sh "$GS"); }
+rm -f "$W/cg/scratch"/cg-*
+check "codegraph wrapper: index in cwd reminds" '[ -n "$(wrap "$W/cg/proj")" ]'
+rm -f "$W/cg/scratch"/cg-count
+check "codegraph wrapper: no .codegraph in cwd exits silently before python" '[ -z "$(wrap "$W/cg/noidx")" ]'
+: > "$W/cg/scratch/cg-used"
+check "codegraph wrapper: silent once the session used codegraph" '[ -z "$(wrap "$W/cg/proj")" ]'
+rm -f "$W/cg/scratch"/cg-*
+t0=$(python3 -I -c 'import time;print(time.time())')
+for _ in 1 2 3 4 5; do hint Read "{\"file_path\":\"$W/cg/proj/src/app.py\"}" >/dev/null; done
+t1=$(python3 -I -c 'import time;print(time.time())')
+echo "INFO  codegraph hint latency (cached): $(python3 -I -c "print(round(($t1-$t0)/5*1000))")ms/call"
 
 echo; [ "$fails" = 0 ] && echo "all plugin-events tests passed" || { echo "$fails failed"; exit 1; }

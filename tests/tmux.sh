@@ -61,6 +61,7 @@ esac
 SH
 chmod +x "$W/bin/cmux"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$W/bin/claude"; chmod +x "$W/bin/claude"
+printf '#!/bin/sh\nexit 0\n' > "$W/bin/codegraph"; chmod +x "$W/bin/codegraph"; cp "$W/bin/codegraph" "$W/realbin/codegraph"
 ORIG_PATH=$PATH
 export PATH="$W/bin:$PATH" TMUX_LOG CMUX_LOG
 unset TEAM_MEMBER CMUX_WORKSPACE_ID CMUX_SURFACE_ID
@@ -100,7 +101,7 @@ grep -qE '^new-window -d -n x3-a ' "$TMUX_LOG" && pass "X3: --tabs opens a tmux 
   || fail "X3: tabs" "o=$o log=$(cat "$TMUX_LOG")"
 
 # X4: finish and close kill the pane
-printf '# R\nPARALLELISM: none\n' > "$RUN/reports/a.md"; printf -- '- [x] x1-a: done\n' >> "$RUN/tasks.md"
+printf '# R\nPARALLELISM: 2 subagents\n' > "$RUN/reports/a.md"; printf -- '- [x] x1-a: done\n' >> "$RUN/tasks.md"
 : > "$TMUX_LOG"; o=$(cd "$R" && bash "$TEAM_SH" finish x1 a 2>&1); rc=$?
 grep -qE "^kill-pane -t $pa$" "$TMUX_LOG" && [ $rc = 0 ] \
   && pass "X4: finish kills the teammate's tmux pane" || fail "X4: finish" "rc=$rc o=$o log=$(cat "$TMUX_LOG")"
@@ -189,7 +190,7 @@ else
   echo "SKIP  X9: tmux not installed"
 fi
 
-# X11: a lead outside tmux ($TMUX unset) still finds teammates opened on a non-default server (-L/-S)
+# X14: a lead outside tmux ($TMUX unset) still finds teammates opened on a non-default server (-L/-S)
 if [ -n "$REAL_TMUX" ]; then
   sock="team-test11-$$"
   env PATH="$RP" "$REAL_TMUX" -L "$sock" new-session -d -s t -x 200 -y 50
@@ -203,10 +204,10 @@ if [ -n "$REAL_TMUX" ]; then
   left=$("$REAL_TMUX" -L "$sock" list-panes -a -F '#{pane_title}' 2>&1 | grep -cx 'x11-a' || true)
   "$REAL_TMUX" -L "$sock" kill-server 2>/dev/null || true
   { [ $rc = 0 ] && [ "$left" = 0 ] && grep -q 'closed' <<<"$o2" && ! grep -qi 'gone' <<<"$st"; } \
-    && pass "X11: lead outside tmux: status sees and close removes a teammate on a non-default server" \
-    || fail "X11: non-default server" "rc=$rc p11=$p11 left=[$left] st=[$st] o2=[$o2] o=[$o]"
+    && pass "X14: lead outside tmux: status sees and close removes a teammate on a non-default server" \
+    || fail "X14: non-default server" "rc=$rc p11=$p11 left=[$left] st=[$st] o2=[$o2] o=[$o]"
 else
-  echo "SKIP  X11: tmux not installed"
+  echo "SKIP  X14: tmux not installed"
 fi
 
 # X13: a teammate on the DEFAULT server keeps a bare pane ref. tmux itself is the oracle for the
